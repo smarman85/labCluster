@@ -5,12 +5,12 @@ metadata:
   namespace: kube-system
 spec:
   entryPoints:
-    - websecure # use with mkcert
-    #- web       # no https
+    #- websecure # use with mkcert
+    - web        # no https
   routes:
     - match: Host(`dashboard.localhost`)
       kind: Rule
       services:
         - name: api@internal
           kind: TraefikService
-  tls: {} # use the default cert from TLSStore
+  #tls: {} # use the default cert from TLSStore
