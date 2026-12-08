@@ -101,7 +101,7 @@ argocd-repo-ssh:
 		--from-literal=type=git \
 		--from-literal=url=git@github.com:smarman85/labCluster.git \
 		--from-literal=insecureIgnoreHostKey=true \
-		--from-file=sshPrivateKey=$(HOME)/.ssh/id_ed25519_personal \
+		--from-file=sshPrivateKey=$(HOME)/.ssh/id_ed25519_per \
 		-n argocd \
 		--dry-run=client -o yaml | kubectl apply -f -
 	kubectl label secret labcluster-repo \
@@ -112,7 +112,7 @@ argocd-repo-ssh:
 		--from-literal=type=git \
 		--from-literal=url=git@github.com:smarman85/kindSampleCluster.git \
 		--from-literal=insecureIgnoreHostKey=true \
-		--from-file=sshPrivateKey=$(HOME)/.ssh/id_ed25519_personal \
+		--from-file=sshPrivateKey=$(HOME)/.ssh/id_ed25519_per \
 		-n argocd \
 		--dry-run=client -o yaml | kubectl apply -f -
 	kubectl label secret kindsamplecluster-repo \
@@ -708,4 +708,5 @@ init-self-signed-k3d-docker: build-k3d-self-signed create-namespaces traefik-man
 init-self-signed-k3d-argo: build-k3d-self-signed create-namespaces-argo trust-ca-k3d bootstrap-argo argocd-repo-ssh traefik-argocd
 init-k3d-podman: build-k3d # trust-ca-k3d-podman
 init-k3d-docker: build-k3d # trust-ca-k3d
+init-k3d-argocd: build-k3d create-namespaces traefik-manual bootstrap-argo argocd-repo-ssh traefik-argocd
 init-flux: build-k3d trust-ca-k3d flux-up
