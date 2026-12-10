@@ -23,6 +23,9 @@ build-cluster:
 build-k3d:
 	k3d cluster create $(CLUSTER_NAME) --config ./config/k3d-cluster.yaml
 
+build-k3d-no-traefik:
+	k3d cluster create $(CLUSTER_NAME) --config ./config/k3d-cluster-no-traefik.yaml
+
 build-cluster-self-signed:
 	kind create cluster --name $(CLUSTER_NAME) --config ./config/kind-cluster-self-signed.yaml
 
@@ -92,6 +95,9 @@ create-namespaces:
 	kubectl create namespace traefik
 	kubectl create namespace flux-system
 	kubectl create namespace cluster-config
+
+create-namespace-istio:
+	kubectl create namespace istio-system
 
 create-namespaces-argo:
 	kubectl create namespace argocd
@@ -697,6 +703,29 @@ gitea-restore:
 
 	@echo "Gitea restore complete ✓"
 
+istio-install: istio-crd k3d-istio-base k3d-istiod istio-shared-gateway
+
+# Gateway API CRDs must exist before istiod starts so it watches them
+istio-crd:
+	kubectl get crd gateways.gateway.networking.k8s.io &> /dev/null || \
+	  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/experimental-install.yaml
+
+k3d-istio-base:
+	helm install istio-base istio/base -n istio-system --wait
+
+k3d-istiod:
+	helm install istiod istio/istiod -n istio-system --wait
+
+# Shared Gateway API gateway; istio auto-provisions the gateway deployment/service
+istio-shared-gateway:
+	kubectl apply -f config/istio/shared-gateway.yaml
+	kubectl -n istio-system wait --for=condition=Programmed gateway/shared-gateway --timeout=120s
+
+istio-bookinfo:
+	kubectl create namespace bookinfo --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f apps/istio-bookstore/bookinfo.yaml -n bookinfo
+	kubectl apply -f apps/istio-bookstore/bookinfo-versions.yaml -n bookinfo
+	kubectl apply -f apps/istio-bookstore/bookinfo-gateway.yaml -n bookinfo
 
 #### INIT TARGETS ####
 init: build-cluster create-namespaces argocd-2-10 argocd-patch-secret argo-workflows argo-events
@@ -710,3 +739,4 @@ init-k3d-podman: build-k3d # trust-ca-k3d-podman
 init-k3d-docker: build-k3d # trust-ca-k3d
 init-k3d-argocd: build-k3d create-namespaces traefik-manual bootstrap-argo argocd-repo-ssh traefik-argocd
 init-flux: build-k3d trust-ca-k3d flux-up
+init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio istio-install

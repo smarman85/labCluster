@@ -1,0 +1,28 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: lab
+servers: 1
+agents: 2
+image: rancher/k3s:latest
+kubeAPI:
+  host: "127.0.0.1"
+  hostPort: "6445"
+
+ports:
+  - port: 0.0.0.0:8080:80
+    nodeFilters:
+      - loadbalancer
+  - port: 0.0.0.0:8443:443
+    nodeFilters:
+      - loadbalancer
+
+options:
+  k3s:
+    extraArgs:
+      - arg: --node-label=ingress-ready=true
+        nodeFilters:
+          - server:0
+      - arg: --disable=traefik
+        nodeFilters:
+          - server:*
