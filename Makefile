@@ -40,6 +40,16 @@ delete-k3d: check-context
 	@read -p "Delete k3d cluster $(CLUSTER_NAME)? [y/N] " confirm && [ "$$confirm" = "y" ]
 	k3d cluster delete $(CLUSTER_NAME)
 
+# Stop k3d cleanly BEFORE `colima stop` / reboot so docker doesn't auto-restart nodes in random order
+stop-k3d:
+	k3d cluster stop $(CLUSTER_NAME)
+
+start-k3d:
+	k3d cluster start $(CLUSTER_NAME)
+	@echo "Waiting for API server..."
+	@until kubectl cluster-info > /dev/null 2>&1; do sleep 2; done
+	kubectl wait --for=condition=ready node --all --timeout=120s
+
 #### TRUST CA ####
 trust-ca:
 	docker exec lab-control-plane bash -c "chmod 644 /usr/local/share/ca-certificates/corporate.crt && update-ca-certificates"

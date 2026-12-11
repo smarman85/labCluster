@@ -9,6 +9,9 @@ image: rancher/k3s:v1.34.1-k3s1
 kubeAPI:
   host: "127.0.0.1"
   hostPort: "6445"
+# k3d-managed subnet => static node IPs; prevents IP shuffle (and k3s crashloop) on colima/docker restart.
+# Pick a range that does not overlap your LAN/VPN, colima (192.168.5.0/24), or k3s pod/service CIDRs (10.42/10.43).
+subnet: "172.30.99.0/24"
 ports:
   - port: 0.0.0.0:8080:80
     nodeFilters:
