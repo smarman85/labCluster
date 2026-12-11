@@ -20,16 +20,21 @@ check-context:
 build-cluster:
 	kind create cluster --name $(CLUSTER_NAME) --config ./config/kind-cluster.yaml
 
-build-k3d:
+# Pre-create check (build-k3d* only). Fails if a leftover k3d network exists: k3d would silently reuse it and ignore `subnet:` (no static IPs)
+check-k3d-network:
+	@if docker network inspect k3d-$(CLUSTER_NAME) >/dev/null 2>&1; then \
+	  echo "ERROR: docker network k3d-$(CLUSTER_NAME) already exists; k3d would reuse it and ignore subnet:. Pre-create check only - if a cluster is running this is expected. Otherwise remove the leftover: docker network rm k3d-$(CLUSTER_NAME)"; exit 1; fi
+
+build-k3d: check-k3d-network
 	k3d cluster create $(CLUSTER_NAME) --config ./config/k3d-cluster.yaml
 
-build-k3d-no-traefik:
+build-k3d-no-traefik: check-k3d-network
 	k3d cluster create $(CLUSTER_NAME) --config ./config/k3d-cluster-no-traefik.yaml
 
 build-cluster-self-signed:
 	kind create cluster --name $(CLUSTER_NAME) --config ./config/kind-cluster-self-signed.yaml
 
-build-k3d-self-signed:
+build-k3d-self-signed: check-k3d-network
 	k3d cluster create $(CLUSTER_NAME) --config ./config/k3d-cluster-self-signed.yaml
 
 delete-cluster: check-context
@@ -39,6 +44,7 @@ delete-cluster: check-context
 delete-k3d: check-context
 	@read -p "Delete k3d cluster $(CLUSTER_NAME)? [y/N] " confirm && [ "$$confirm" = "y" ]
 	k3d cluster delete $(CLUSTER_NAME)
+	-docker network rm k3d-$(CLUSTER_NAME) 2>/dev/null || true
 
 # Stop k3d cleanly BEFORE `colima stop` / reboot so docker doesn't auto-restart nodes in random order
 stop-k3d:
@@ -49,6 +55,38 @@ start-k3d:
 	@echo "Waiting for API server..."
 	@until kubectl cluster-info > /dev/null 2>&1; do sleep 2; done
 	kubectl wait --for=condition=ready node --all --timeout=120s
+
+# Recovery after an unclean colima/docker restart (forgot `make stop-k3d`).
+# Docker re-assigns agent/lb IPs on restart; k3s's network policy controller then crashloops with
+# "failed to find interface with specified node ip" because the Node object still holds the old IP.
+# This rewrites each Node's stored InternalIP to its container's current IP. Pods are not touched.
+K3D_NET = k3d-$(CLUSTER_NAME)
+fix-k3d-nodes: check-context
+	@# Server can't start if another container took its pinned IP; k3d start brings it up first
+	@if [ "$$(docker inspect -f '{{.State.Running}}' $(K3D_NET)-server-0)" != "true" ]; then \
+	  echo "Server not running, restarting cluster in order..."; \
+	  k3d cluster stop $(CLUSTER_NAME) && k3d cluster start $(CLUSTER_NAME); \
+	fi
+	@echo "Waiting for API server..."
+	@i=0; until kubectl get --raw=/readyz > /dev/null 2>&1; do \
+	  i=$$((i+1)); [ $$i -ge 60 ] && { echo "ERROR: API server not ready after 2m"; exit 1; }; sleep 2; done
+	@for node in $$(docker ps -a --filter label=k3d.cluster=$(CLUSTER_NAME) --filter label=k3d.role=server --format '{{.Names}}') \
+	             $$(docker ps -a --filter label=k3d.cluster=$(CLUSTER_NAME) --filter label=k3d.role=agent --format '{{.Names}}'); do \
+	  i=0; ip=""; \
+	  until echo "$$ip" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$$'; do \
+	    ip=$$(docker inspect -f '{{(index .NetworkSettings.Networks "$(K3D_NET)").IPAddress}}' $$node 2>/dev/null); \
+	    i=$$((i+1)); [ $$i -ge 30 ] && { echo "ERROR: no IP for $$node (container not running?)"; exit 1; }; \
+	    echo "$$ip" | grep -qE '^[0-9]+\.' || sleep 2; \
+	  done; \
+	  if ! kubectl get node $$node > /dev/null 2>&1; then echo "• $$node not registered yet, it will self-register"; continue; fi; \
+	  old=$$(kubectl get node $$node -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'); \
+	  if [ "$$old" = "$$ip" ]; then echo "✓ $$node $$ip"; continue; fi; \
+	  echo "→ $$node: $$old -> $$ip"; \
+	  kubectl annotate node $$node k3s.io/internal-ip=$$ip --overwrite > /dev/null && \
+	  kubectl patch node $$node --subresource=status \
+	    -p "{\"status\":{\"addresses\":[{\"type\":\"InternalIP\",\"address\":\"$$ip\"}]}}" > /dev/null || exit 1; \
+	done
+	kubectl wait --for=condition=ready node --all --timeout=180s
 
 #### TRUST CA ####
 trust-ca:
