@@ -258,6 +258,23 @@ flux-down: check-context
 flux-ui:
 	kubectl apply -f ./infra/flux-ui/ingressroute.yaml
 
+# Istio equivalent of flux-up: Flux Operator 0.55.0 + FluxInstance, UI at http://flux-web.localhost:8080/
+# (flux-up's install-flux-instance re-applies the 0.49.0 instance after 0.55.0; this target doesn't.)
+FLUX_OPERATOR_VERSION := 0.55.0
+flux-up-istio:
+	kubectl create namespace flux-system --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f ./bootstrap/flux-operator/$(FLUX_OPERATOR_VERSION)/install.yaml -n flux-system
+	kubectl wait --for=condition=established --timeout=120s crd/fluxinstances.fluxcd.controlplane.io
+	kubectl -n flux-system rollout status deployment/release-name-flux-operator --timeout=180s
+	kubectl apply -f ./bootstrap/flux-operator/$(FLUX_OPERATOR_VERSION)/flux-instance.yaml -n flux-system
+	kubectl -n flux-system wait --for=condition=Ready fluxinstance/flux --timeout=600s
+	kubectl apply -f config/istio/flux-web-httproute.yaml
+
+# Flat rendered manifest for the rendered-app Flux Kustomization (clusters/lab/flux-system/rendered-app.yaml)
+render-app:
+	helm template rendered-app ./charts/helm-deploy --namespace rendered-app --no-hooks \
+		--set replicaCount=1 > ./charts/rendered/rendered-app/manifest.yaml
+
 upgrade-flux:
 	kubectl apply -f ./bootstrap/flux-operator/0.50.0/install.yaml -n flux-system
 
@@ -819,3 +836,4 @@ init-k3d-argocd: build-k3d create-namespaces traefik-manual bootstrap-argo argoc
 init-flux: build-k3d trust-ca-k3d flux-up
 init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio istio-install
 init-k3d-istio-argocd: init-k3d-istio bootstrap-argo-core istio-argocd
+init-k3d-istio-flux: init-k3d-istio flux-up-istio
