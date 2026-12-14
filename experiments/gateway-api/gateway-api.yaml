@@ -9,14 +9,16 @@ spec:
   source:
     repoURL: git@github.com:smarman85/labCluster.git
     targetRevision: main
-    path: infra/gateway-api/1-2-0
+    # Must match what istio-crd installs (Makefile GATEWAY_API_CRDS). The v1.7.0 bundle's
+    # safe-upgrades ValidatingAdmissionPolicy rejects any CRD older than v1.5.
+    path: infra/gateway-api/1-7-0
   destination:
     server: https://kubernetes.default.svc
     namespace: default
   syncPolicy:
     automated:
-      prune: true
+      # Never prune CRDs: deleting one deletes every Gateway/HTTPRoute of that kind.
+      prune: false
       selfHeal: true
     syncOptions:
       - ServerSideApply=true
-      - Replace=true

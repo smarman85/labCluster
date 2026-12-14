@@ -174,8 +174,11 @@ argocd-repo-ssh:
 		-n argocd \
 		--overwrite
 
-bootstrap-argo: argocd-upgrade-2-11
-bootstrap-argo: argocd-upgrade-2-11
+# bootstrap-argo = Argo CD + gateway-api CRDs + Traefik (the Traefik-based clusters).
+# Istio clusters use bootstrap-argo-core only: Traefik would fight the Istio gateway for port 80.
+bootstrap-argo: bootstrap-argo-core bootstrap-argo-traefik
+
+bootstrap-argo-core: argocd-upgrade-2-11
 	@echo "Waiting for ArgoCD to be ready..."
 	kubectl wait --for=condition=available --timeout=300s \
 		deployment/argocd-server \
@@ -208,6 +211,7 @@ bootstrap-argo: argocd-upgrade-2-11
 		crd/httproutes.gateway.networking.k8s.io \
 		crd/referencegrants.gateway.networking.k8s.io
 
+bootstrap-argo-traefik: bootstrap-argo-core
 	@echo "Applying traefik Application..."
 	kubectl apply -f ./experiments/traefik/traefik.yaml
 
@@ -308,7 +312,7 @@ argocd-upgrade-2-11: argocd-2-11 argocd-patch-secret
 
 #### Traefik manual install ####
 traefik-manual:
-	kubectl apply -f ./infra/gateway-api/1-2-0/standard-install.yaml
+	kubectl apply --server-side -f $(GATEWAY_API_CRDS)
 	# hack to get around race condition
 	# TODO: apply crds first
 	kubectl apply -f ./charts/rendered/traefik/manifest.yaml -n traefik || true
@@ -753,10 +757,13 @@ gitea-restore:
 
 istio-install: istio-crd k3d-istio-base k3d-istiod istio-shared-gateway
 
-# Gateway API CRDs must exist before istiod starts so it watches them
+# Gateway API CRDs must exist before istiod starts so it watches them.
+# Vendored copy; the argocd gateway-api Application syncs the same path, so keep them in lockstep.
+# v1.5+ bundles ship the safe-upgrades ValidatingAdmissionPolicy, which blocks installing older CRDs.
+GATEWAY_API_CRDS := ./infra/gateway-api/1-7-0/experimental-install.yaml
 istio-crd:
-	kubectl get crd gateways.gateway.networking.k8s.io &> /dev/null || \
-	  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/experimental-install.yaml
+	kubectl get crd gateways.gateway.networking.k8s.io >/dev/null 2>&1 || \
+	  kubectl apply --server-side -f $(GATEWAY_API_CRDS)
 
 k3d-istio-base:
 	helm install istio-base istio/base -n istio-system --wait
@@ -775,6 +782,29 @@ istio-bookinfo:
 	kubectl apply -f apps/istio-bookstore/bookinfo-versions.yaml -n bookinfo
 	kubectl apply -f apps/istio-bookstore/bookinfo-gateway.yaml -n bookinfo
 
+# Argo CD UI through the shared gateway at http://argocd.localhost:8080/
+istio-argocd:
+	kubectl wait --for=condition=available --timeout=300s deployment/argocd-server -n argocd
+	kubectl patch configmap argocd-cmd-params-cm -n argocd \
+		--patch '{"data":{"server.insecure":"true"}}'
+	kubectl rollout restart deployment argocd-server -n argocd
+	kubectl rollout status deployment argocd-server -n argocd
+	kubectl apply -f config/istio/argocd-httproute.yaml
+	kubectl -n argocd wait --for=jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}'=True httproute/argocd --timeout=60s
+
+# Istio equivalents of the traefik-ingress-route/ routes, all on http://<host>.localhost:8080/
+istio-argo-workflows: argo-workflows
+	kubectl apply -f config/istio/argo-workflows-httproute.yaml
+
+istio-rollouts-ui:
+	kubectl apply -f config/istio/argo-rollouts-httproute.yaml
+
+istio-gitea:
+	kubectl apply -f config/istio/gitea-httproute.yaml
+
+istio-uptime-kuma:
+	kubectl apply -f config/istio/uptime-kuma-httproute.yaml
+
 #### INIT TARGETS ####
 init: build-cluster create-namespaces argocd-2-10 argocd-patch-secret argo-workflows argo-events
 init-basic: build-cluster create-namespaces argocd-2-10 argocd-patch-secret
@@ -788,3 +818,4 @@ init-k3d-docker: build-k3d # trust-ca-k3d
 init-k3d-argocd: build-k3d create-namespaces traefik-manual bootstrap-argo argocd-repo-ssh traefik-argocd
 init-flux: build-k3d trust-ca-k3d flux-up
 init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio istio-install
+init-k3d-istio-argocd: init-k3d-istio bootstrap-argo-core istio-argocd
