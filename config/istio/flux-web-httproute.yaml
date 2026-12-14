@@ -1,0 +1,16 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: flux-web-ui
+  namespace: flux-system
+spec:
+  parentRefs:
+  - name: shared-gateway
+    namespace: istio-system
+  hostnames:
+  - flux-web.localhost
+  rules:
+  # Flux Operator web UI (port name http-web) on the operator Service from bootstrap/flux-operator/<ver>/install.yaml
+  - backendRefs:
+    - name: release-name-flux-operator
+      port: 9080
