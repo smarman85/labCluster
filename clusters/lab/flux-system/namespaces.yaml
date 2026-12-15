@@ -1,0 +1,10 @@
+# Shared namespaces: hold several apps (inputs with sharedNamespace: true in apps-resourceset.yaml).
+# Declared here, not generated per app, and marked prune: disabled so that removing one from this
+# file, or offboarding any app in it, never deletes the namespace and the other apps with it.
+# Deleting a shared namespace is a deliberate manual step.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab-shared
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

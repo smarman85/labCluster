@@ -270,10 +270,12 @@ flux-up-istio:
 	kubectl -n flux-system wait --for=condition=Ready fluxinstance/flux --timeout=600s
 	kubectl apply -f config/istio/flux-web-httproute.yaml
 
-# Flat rendered manifest for the rendered-app Flux Kustomization (clusters/lab/flux-system/rendered-app.yaml)
+# Flat rendered manifest for an app onboarded in clusters/lab/flux-system/apps-resourceset.yaml.
+# No Namespace in the output: the ResourceSet creates it.
 render-app:
+	mkdir -p ./clusters/lab/apps/rendered-app
 	helm template rendered-app ./charts/helm-deploy --namespace rendered-app --no-hooks \
-		--set replicaCount=1 > ./charts/rendered/rendered-app/manifest.yaml
+		--set replicaCount=1 > ./clusters/lab/apps/rendered-app/manifest.yaml
 
 upgrade-flux:
 	kubectl apply -f ./bootstrap/flux-operator/0.50.0/install.yaml -n flux-system

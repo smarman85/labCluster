@@ -1,0 +1,80 @@
+# App onboarding list.
+#
+# Onboard:  render the app into clusters/lab/apps/<name>/  (e.g. `make render-app`), then add an input.
+# Offboard: remove the input. The operator deletes what it generated for that app:
+#           its Kustomization (which prunes the app's workloads), deployer identity, and
+#           its namespace ONLY if the app owns it (sharedNamespace: false).
+#
+# Inputs (all required):
+#   name             app name; also the Kustomization and deployer ServiceAccount name
+#   namespace        where the app runs
+#   sharedNamespace  false = the app owns the namespace (created here, deleted on offboard)
+#                    true  = several apps share it; it is declared in namespaces.yaml, never
+#                            generated here, and never pruned
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSet
+metadata:
+  name: apps
+  namespace: flux-system
+spec:
+  inputs:
+    - name: rendered-app
+      namespace: rendered-app
+      sharedNamespace: false
+
+  # The outer `if inputs` matters: with an empty inputs list a ResourceSet renders the template
+  # once with no inputs, and the field lookups below would fail and stall it, leaving the last
+  # offboarded app's objects in place. Guarded, an empty list renders nothing and everything is cleaned up.
+  resourcesTemplate: |
+    <<- if inputs >>
+    <<- if not inputs.sharedNamespace >>
+    ---
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: << inputs.namespace >>
+    <<- end >>
+    ---
+    # Deployer identity: next to the Kustomization in flux-system, rights only in the app's namespace.
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: << inputs.name >>-deployer
+      namespace: flux-system
+    ---
+    # Named per app so several apps can bind in one shared namespace. Note: in a shared
+    # namespace every app's deployer is admin over the whole namespace, not just its own objects.
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: flux-deployer-<< inputs.name >>
+      namespace: << inputs.namespace >>
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: admin
+    subjects:
+      - kind: ServiceAccount
+        name: << inputs.name >>-deployer
+        namespace: flux-system
+    ---
+    apiVersion: kustomize.toolkit.fluxcd.io/v1
+    kind: Kustomization
+    metadata:
+      name: << inputs.name >>
+      namespace: flux-system
+    spec:
+      interval: 10m
+      retryInterval: 1m
+      # Lab: the FluxInstance's Git source (the whole repo). On AWS this is the cluster's
+      # OCIRepository and the path drops the clusters/<cluster>/ prefix.
+      sourceRef:
+        kind: GitRepository
+        name: flux-system
+      path: ./clusters/lab/apps/<< inputs.name >>
+      targetNamespace: << inputs.namespace >>
+      serviceAccountName: << inputs.name >>-deployer
+      prune: true
+      wait: true
+      timeout: 5m
+    <<- end >>
