@@ -698,6 +698,23 @@ arc-runner-argocd: set-arc-secret
 arc-runner-flux: check-context set-arc-secret
 	kubectl apply -f experiments/arc-runners/flux/arc-runners.yaml
 
+# ARC runner scale sets (GitHub's supported ARC). Reuses the PAT from the legacy secret if present,
+# otherwise prompts for it. Push first: Flux syncs from github main.
+set-arc-scale-set-secret: check-context
+	kubectl create namespace arc-runners --dry-run=client -o yaml | kubectl apply -f -
+	@if kubectl -n actions-runner-system get secret controller-manager >/dev/null 2>&1; then \
+	  kubectl -n actions-runner-system get secret controller-manager -o jsonpath='{.data.github_token}' | base64 -d | \
+	    kubectl -n arc-runners create secret generic arc-github-secret --from-file=github_token=/dev/stdin \
+	      --dry-run=client -o yaml | kubectl apply -f -; \
+	else \
+	  read -s -p "GitHub PAT: " PAT && echo && \
+	  kubectl -n arc-runners create secret generic arc-github-secret --from-literal=github_token="$$PAT" \
+	    --dry-run=client -o yaml | kubectl apply -f -; \
+	fi
+
+arc-scale-set-flux: set-arc-scale-set-secret
+	kubectl apply -f experiments/arc-runners/flux-scale-sets/arc-scale-sets.yaml
+
 arc-runner: set-arc-secret
 	kubectl create namepace cert-manager
 	kubectl apply -f infra/arc-runner/cert-manager/cert-manager.yaml -n cert-manager
