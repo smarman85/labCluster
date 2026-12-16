@@ -32,6 +32,21 @@ spec:
     # Docker-in-docker sidecar, same as the legacy RunnerDeployment.
     containerMode:
       type: dind
+    # Runner image pinned, not the chart default `:latest`, because:
+    #  - `:latest` makes Kubernetes use imagePullPolicy Always, so every ephemeral runner pod
+    #    (one per job) checks ghcr.io again. A pinned tag defaults to IfNotPresent and reuses the node cache.
+    #  - ghcr.io pulls are slow from this lab (~0.8 MB/s): the first pull of this ~380 MB image
+    #    took ~7.5 min. Each node, and each rebuilt cluster, pays that once. Accepted for now; a
+    #    k3d pull-through cache registry would remove it if it becomes a problem.
+    #  - Reproducible: every job runs the same runner version until this is bumped on purpose.
+    # Bump: pick a tag from github.com/actions/runner/releases (GitHub stops accepting
+    # runners that fall too far behind, so don't let this sit for months).
+    template:
+      spec:
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.339.1
+            command: ["/home/runner/run.sh"]
     controllerServiceAccount:
       name: arc-controller-gha-rs-controller
       namespace: arc-systems
