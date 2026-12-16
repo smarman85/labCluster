@@ -1,0 +1,22 @@
+# One controller per cluster; it serves every runner set in every namespace.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: arc-controller
+  namespace: arc-systems
+spec:
+  interval: 30m
+  # Fixes the controller ServiceAccount name (<release>-gha-rs-controller) that runner-set.yaml references.
+  releaseName: arc-controller
+  chartRef:
+    kind: OCIRepository
+    name: gha-runner-scale-set-controller
+    namespace: flux-system
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3

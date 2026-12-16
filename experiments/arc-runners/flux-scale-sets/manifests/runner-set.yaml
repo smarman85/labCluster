@@ -1,0 +1,37 @@
+# A runner scale set registered on the repo. The name below is what workflows put in `runs-on`.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: labcluster-k3d
+  namespace: arc-runners
+spec:
+  interval: 30m
+  releaseName: labcluster-k3d
+  # Needs the controller's CRDs and ServiceAccount to exist first.
+  dependsOn:
+    - name: arc-controller
+      namespace: arc-systems
+  chartRef:
+    kind: OCIRepository
+    name: gha-runner-scale-set
+    namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    githubConfigUrl: https://github.com/smarman85/labCluster
+    # Pre-created secret with key github_token (classic PAT with repo scope).
+    githubConfigSecret: arc-github-secret
+    runnerScaleSetName: labcluster-k3d
+    # Scale to zero when idle; the listener pod in arc-systems asks GitHub for queued jobs.
+    minRunners: 0
+    maxRunners: 3
+    # Docker-in-docker sidecar, same as the legacy RunnerDeployment.
+    containerMode:
+      type: dind
+    controllerServiceAccount:
+      name: arc-controller-gha-rs-controller
+      namespace: arc-systems
