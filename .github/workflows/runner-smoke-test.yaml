@@ -3,7 +3,7 @@ name: runner-smoke-test
 on: workflow_dispatch
 jobs:
   hello:
-    runs-on: self-hosted
+    runs-on: labcluster-k3d
     steps:
       - uses: actions/checkout@v4
       - run: |
