@@ -1,0 +1,12 @@
+# .github/workflows/runner-smoke-test.yaml
+name: runner-smoke-test
+on: workflow_dispatch
+jobs:
+  hello:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "Running on $(hostname)"
+          uname -a
+          docker version || true
