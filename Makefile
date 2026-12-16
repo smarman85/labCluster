@@ -694,6 +694,10 @@ arc-runner-argocd: set-arc-secret
 	kubectl apply -f experiments/arc-runners/arc-controller.yaml -n argocd
 	kubectl apply -f experiments/arc-runners/runnerDeployment.yaml -n argocd
 
+# Flux equivalent of arc-runner-argocd (use one or the other per cluster). Push first: Flux syncs from github main.
+arc-runner-flux: check-context set-arc-secret
+	kubectl apply -f experiments/arc-runners/flux/arc-runners.yaml
+
 arc-runner: set-arc-secret
 	kubectl create namepace cert-manager
 	kubectl apply -f infra/arc-runner/cert-manager/cert-manager.yaml -n cert-manager

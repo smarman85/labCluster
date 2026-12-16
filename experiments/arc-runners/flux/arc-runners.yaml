@@ -1,0 +1,44 @@
+# Flux version of the Argo apps in experiments/arc-runners/*.yaml.
+# Entry point: `make arc-runner-flux` (applies this file). Flux pulls from the FluxInstance's
+# GitRepository (github main), so changes must be pushed before they take effect.
+#
+# Do not run this and the Argo apps on the same cluster: both would manage the same objects.
+#
+#   arc-controller  cert-manager + actions-runner-controller HelmReleases (+ namespaces, sources)
+#   arc-runners     the RunnerDeployment, shared with the Argo app (infra/arc-runner/deployment);
+#                   waits for arc-controller so the CRDs and webhooks exist first
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: arc-controller
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./experiments/arc-runners/flux/controller
+  prune: true
+  wait: true
+  timeout: 10m
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: arc-runners
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: arc-controller
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./infra/arc-runner/deployment
+  targetNamespace: actions-runner
+  prune: true
+  wait: true
+  timeout: 5m
