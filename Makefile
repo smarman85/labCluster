@@ -178,7 +178,7 @@ argocd-repo-ssh:
 # Istio clusters use bootstrap-argo-core only: Traefik would fight the Istio gateway for port 80.
 bootstrap-argo: bootstrap-argo-core bootstrap-argo-traefik
 
-bootstrap-argo-core: argocd-upgrade-2-11
+bootstrap-argo-core: argocd-upgrade-3
 	@echo "Waiting for ArgoCD to be ready..."
 	kubectl wait --for=condition=available --timeout=300s \
 		deployment/argocd-server \
@@ -326,6 +326,23 @@ argocd-exec:
 	kubectl patch configmap argocd-cm -n argocd --type merge -p '{"data": {"exec.enabled": "true"}}'
 	kubectl rollout restart deployment/argocd-repo-server -n argocd
 
+# Argo CD 3.x. The install manifest is vendored under bootstrap/argocd/<version>/ and downloaded
+# on first use (commit it so forks don't need to fetch it). 3.x CRDs are too large for client-side
+# apply's last-applied annotation, so it must be server-side.
+ARGOCD_VERSION ?= v3.6.4
+ARGOCD_MANIFEST := bootstrap/argocd/$(ARGOCD_VERSION)/install.yaml
+
+$(ARGOCD_MANIFEST):
+	mkdir -p $(@D)
+	curl -fsSL -o $@ https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_VERSION)/manifests/install.yaml
+
+argocd-3: check-context $(ARGOCD_MANIFEST)
+	kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -n argocd --server-side --force-conflicts -f $(ARGOCD_MANIFEST)
+	kubectl wait --for=condition=established --timeout=120s \
+		crd/applications.argoproj.io crd/appprojects.argoproj.io
+
+argocd-upgrade-3: argocd-3 argocd-patch-secret
 argocd-upgrade-2-10: argocd-2-10 argocd-patch-secret
 argocd-upgrade-2-11: argocd-2-11 argocd-patch-secret
 
@@ -908,3 +925,6 @@ init-flux: build-k3d trust-ca-k3d flux-up
 init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio istio-install
 init-k3d-istio-argocd: init-k3d-istio bootstrap-argo-core istio-argocd
 init-k3d-istio-flux: init-k3d-istio flux-up-istio
+
+# Onboarding path for new team members (see ONBOARDING.md)
+include onboarding.mk

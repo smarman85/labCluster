@@ -1,0 +1,8 @@
+# Plain manifests, no namespace: the deployer (Argo CD Application destination, or a Flux
+# Kustomization targetNamespace) decides where they land.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - httproute.yaml

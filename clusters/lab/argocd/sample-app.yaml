@@ -1,0 +1,25 @@
+# Managed by the root Application (bootstrap/argocd/root-app.yaml).
+# ONBOARDING step 2: change repoURL to YOUR fork, commit, push.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sample-app
+  namespace: argocd
+  finalizers:
+    # Delete the app's resources when this Application is deleted (e.g. its file is removed from Git).
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/smarman85/labCluster
+    targetRevision: main
+    path: clusters/lab/apps/sample-app
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sample-app
+  syncPolicy:
+    automated:
+      prune: true     # objects removed from Git are removed from the cluster
+      selfHeal: true  # manual changes in the cluster are reverted to what Git says
+    syncOptions:
+      - CreateNamespace=true
