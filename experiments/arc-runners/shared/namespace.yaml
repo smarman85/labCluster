@@ -1,0 +1,14 @@
+# Runner pods, plus arc-github-secret (created by `make set-arc-scale-set-secret`, never in Git).
+# Removing the runner set deletes this namespace, including that secret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-runners
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    # Pod Security Admission: reject privileged pods. Jobs run code you may not fully trust, and a
+    # privileged container is the easiest way out of a container. Docker-in-Docker needs privileged,
+    # so enabling it (see the runner-set values) means changing this to "privileged" too.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted

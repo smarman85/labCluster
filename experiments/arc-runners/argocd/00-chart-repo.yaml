@@ -1,0 +1,13 @@
+# Registers ghcr.io's ARC chart location as an OCI Helm repository in Argo CD (public, no credentials).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: arc-charts
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  type: helm
+  name: arc-charts
+  url: ghcr.io/actions/actions-runner-controller-charts
+  enableOCI: "true"

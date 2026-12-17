@@ -1,0 +1,48 @@
+# ARC runner scale sets, managed by Flux. Entry point: `make arc-scale-set-flux`.
+# Flux syncs from github main, so push first. Read ../README.md before attaching runners to a repo.
+#
+# Two Kustomizations so the order is explicit: the runner set needs the controller's CRDs to install,
+# and must be removed while the controller still runs (`make remove-arc-scale-set`), or its
+# finalizers are never cleared and arc-runners sticks in Terminating.
+# Jobs target the runner set with `runs-on: <ARC_RUNNER_SET_NAME>`.
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: arc-controller
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./experiments/arc-runners/flux/controller
+  prune: true
+  wait: true
+  timeout: 10m
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: arc-runner-set
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: arc-controller
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  path: ./experiments/arc-runners/flux/runner-set
+  prune: true
+  wait: true
+  timeout: 10m
+  # Fills ${ARC_GITHUB_CONFIG_URL} and ${ARC_RUNNER_SET_NAME} from this ConfigMap, which
+  # `make arc-scale-set-config` creates from your settings. Not optional: without it this
+  # Kustomization fails, so runners are never registered on a repo nobody chose.
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: arc-scale-set-config

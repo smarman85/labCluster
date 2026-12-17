@@ -1,4 +1,7 @@
 # .github/workflows/runner-smoke-test.yaml
+# Template: copy this into the PRIVATE repo your runners are registered on (ARC_GITHUB_CONFIG_URL) and run
+# it from there. In this public repo no runner is registered, so the job just waits in the queue.
+# See experiments/arc-runners/README.md.
 name: runner-smoke-test
 on: workflow_dispatch
 jobs:
@@ -9,4 +12,5 @@ jobs:
       - run: |
           echo "Running on $(hostname)"
           uname -a
-          docker version || true
+          # Docker is off by default (see the README); this prints a message instead of failing.
+          docker version || echo "no Docker in this runner (dind disabled)"

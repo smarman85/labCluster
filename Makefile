@@ -1,3 +1,6 @@
+# Optional, gitignored: personal settings such as ARC_GITHUB_CONFIG_URL (see arc-scale-set-config).
+-include config.local.mk
+
 ## Notes on variables and how they load
 ## := is eager loading and vars get interpreted on each make call
 ## = is lazy loading and only get called when used by a make subcommand
@@ -130,9 +133,6 @@ install-certs:
 		-n traefik \
 		--dry-run=client -o yaml | kubectl apply -f -
 	$(MAKE) install-mkcert-ca
-
-cert-manager:
-	kubectl apply -f experiments/arc-runners/arc-cert-manager.yaml
 
 #### NAMESPACES ####
 create-namespaces:
@@ -683,43 +683,81 @@ multi-sensor-portforward:
 	kubectl -n argo-events port-forward $(WEBHOOK_MULTI) 13000:13000 &
 	kubectl -n argo-events port-forward $(WEBHOOK_MULTI) 14000:14000 &
 
-### Github arc controller
-set-arc-secret: 
-	# Need a PAT with repo scope on the runner repo
-	kubectl create namespace actions-runner-system
-	kubectl apply -f sensitive/arc-runner.yaml -n actions-runner-system
+### GitHub Actions runners (ARC runner scale sets), with Flux or Argo CD
+# Read experiments/arc-runners/README.md first. Push first: both tools deploy from github main.
+#   make arc-scale-set-flux     Flux manages ARC          (experiments/arc-runners/flux)
+#   make arc-scale-set-argocd   Argo CD manages ARC       (experiments/arc-runners/argocd)
+#   make remove-arc-scale-set   removes it, whichever tool runs it (runner set first, then controller)
+# One tool per cluster for ARC: both managing the same objects would fight over them.
+#
+#   ARC_GITHUB_CONFIG_URL  repo the runners register on. Required, no default: use a PRIVATE repo, since on a
+#                          public one anyone can open a fork PR whose workflow runs on your machine.
+#                          Set it in config.local.mk (gitignored), e.g.
+#                            ARC_GITHUB_CONFIG_URL := https://github.com/<you>/<private-repo>
+#   ARC_RUNNER_SET_NAME    what workflows put in runs-on
+#   ARC_RUNNER_NODE        the node dedicated to CI jobs (labelled workload=ci, tainted ci=true:NoSchedule)
+ARC_RUNNER_SET_NAME ?= labcluster-k3d
+ARC_RUNNER_NODE ?= k3d-lab-agent-1
+ARC_DIR := experiments/arc-runners
 
-arc-runner-argocd: set-arc-secret
-	kubectl apply -f experiments/arc-runners/arc-cert-manager.yaml -n argocd
-	kubectl apply -f experiments/arc-runners/arc-controller.yaml -n argocd
-	kubectl apply -f experiments/arc-runners/runnerDeployment.yaml -n argocd
+arc-scale-set-check:
+	@[ -n "$(ARC_GITHUB_CONFIG_URL)" ] || { echo "ERROR: set ARC_GITHUB_CONFIG_URL (a private repo) in config.local.mk"; exit 1; }
+	@case "$(ARC_GITHUB_CONFIG_URL)" in *smarman85/labCluster*) \
+	  echo "ERROR: labCluster is public; register runners on a private repo (see $(ARC_DIR)/README.md)"; exit 1;; esac
 
-# Flux equivalent of arc-runner-argocd (use one or the other per cluster). Push first: Flux syncs from github main.
-arc-runner-flux: check-context set-arc-secret
-	kubectl apply -f experiments/arc-runners/flux/arc-runners.yaml
+# Flux only: values Flux substitutes into $(ARC_DIR)/flux/runner-set (postBuild).
+arc-scale-set-config: check-context arc-scale-set-check
+	kubectl -n flux-system create configmap arc-scale-set-config \
+	  --from-literal=ARC_GITHUB_CONFIG_URL=$(ARC_GITHUB_CONFIG_URL) \
+	  --from-literal=ARC_RUNNER_SET_NAME=$(ARC_RUNNER_SET_NAME) \
+	  --dry-run=client -o yaml | kubectl apply -f -
 
-# ARC runner scale sets (GitHub's supported ARC). Reuses the PAT from the legacy secret if present,
-# otherwise prompts for it. Push first: Flux syncs from github main.
+# Dedicates one node to CI jobs. NoSchedule keeps new pods off it; pods already there stay until they
+# are rescheduled. Listed below so you can move them (careful with local-path PVCs: those pods can't move).
+arc-runner-node: check-context
+	kubectl label node $(ARC_RUNNER_NODE) workload=ci --overwrite
+	kubectl taint node $(ARC_RUNNER_NODE) ci=true:NoSchedule --overwrite
+	@echo "Non-CI pods still on $(ARC_RUNNER_NODE):"
+	@kubectl get pods -A --field-selector spec.nodeName=$(ARC_RUNNER_NODE) --no-headers 2>/dev/null | \
+	  grep -v -E '^(arc-runners|kube-system) ' | awk '{print "  " $$1 "/" $$2}' || true
+
+# Creates arc-runners with its Pod Security labels first, then the token secret in it.
+# The PAT must have access to ARC_GITHUB_CONFIG_URL. Classic PAT: repo scope. Fine-grained: Administration
+# read/write on that repo. Delete arc-runners/arc-github-secret to replace it.
 set-arc-scale-set-secret: check-context
-	kubectl create namespace arc-runners --dry-run=client -o yaml | kubectl apply -f -
-	@if kubectl -n actions-runner-system get secret controller-manager >/dev/null 2>&1; then \
-	  kubectl -n actions-runner-system get secret controller-manager -o jsonpath='{.data.github_token}' | base64 -d | \
-	    kubectl -n arc-runners create secret generic arc-github-secret --from-file=github_token=/dev/stdin \
-	      --dry-run=client -o yaml | kubectl apply -f -; \
+	kubectl apply -f $(ARC_DIR)/shared/namespace.yaml
+	@if kubectl -n arc-runners get secret arc-github-secret >/dev/null 2>&1; then \
+	  echo "arc-runners/arc-github-secret exists (delete it to replace the token)"; \
 	else \
-	  read -s -p "GitHub PAT: " PAT && echo && \
-	  kubectl -n arc-runners create secret generic arc-github-secret --from-literal=github_token="$$PAT" \
-	    --dry-run=client -o yaml | kubectl apply -f -; \
+	  read -s -p "GitHub PAT for $(ARC_GITHUB_CONFIG_URL): " PAT && echo && \
+	  kubectl -n arc-runners create secret generic arc-github-secret --from-literal=github_token="$$PAT"; \
 	fi
 
-arc-scale-set-flux: set-arc-scale-set-secret
-	kubectl apply -f experiments/arc-runners/flux-scale-sets/arc-scale-sets.yaml
+arc-scale-set-flux: check-context arc-scale-set-check
+	@if kubectl -n argocd get application arc-controller >/dev/null 2>&1; then \
+	  echo "ERROR: Argo CD already manages ARC here. Run make remove-arc-scale-set first."; exit 1; fi
+	$(MAKE) arc-scale-set-config arc-runner-node set-arc-scale-set-secret
+	kubectl apply -f $(ARC_DIR)/flux/arc-scale-sets.yaml
 
-arc-runner: set-arc-secret
-	kubectl create namepace cert-manager
-	kubectl apply -f infra/arc-runner/cert-manager/cert-manager.yaml -n cert-manager
-	kubectl apply -f infra/arc-runner/controller/actions-runner-controller.yaml --server-side -n actions-runner-controller
-	kubectl apply -f infra/arc-runner/deployment/runnerDeployment.yaml -n actions-runner
+arc-scale-set-argocd: check-context arc-scale-set-check
+	@if kubectl -n flux-system get kustomization arc-controller >/dev/null 2>&1; then \
+	  echo "ERROR: Flux already manages ARC here. Run make remove-arc-scale-set first."; exit 1; fi
+	$(MAKE) arc-runner-node set-arc-scale-set-secret
+	@for f in $(ARC_DIR)/argocd/*.yaml; do \
+	  sed -e 's|__ARC_GITHUB_CONFIG_URL__|$(ARC_GITHUB_CONFIG_URL)|g' -e 's|__ARC_RUNNER_SET_NAME__|$(ARC_RUNNER_SET_NAME)|g' $$f | \
+	  kubectl apply -f - || exit 1; done
+
+# Order matters: the runner set's finalizers are cleared by the controller, so remove the runner set first
+# and wait for it. Removing both at once can leave arc-runners stuck in Terminating.
+remove-arc-scale-set: check-context
+	-kubectl -n flux-system delete kustomization arc-runner-set --ignore-not-found 2>/dev/null
+	-kubectl -n argocd delete application arc-runner-set --ignore-not-found 2>/dev/null
+	@echo "Waiting for the runner set to be cleaned up..."
+	-@kubectl wait --for=delete autoscalingrunnersets --all -n arc-runners --timeout=180s 2>/dev/null
+	-kubectl -n flux-system delete kustomization arc-controller --ignore-not-found 2>/dev/null
+	-kubectl -n argocd delete application arc-controller --ignore-not-found 2>/dev/null
+	-kubectl -n argocd delete secret arc-charts --ignore-not-found 2>/dev/null
+	@echo "Node $(ARC_RUNNER_NODE) keeps its CI taint; to undo: kubectl taint node $(ARC_RUNNER_NODE) ci-"
 
 # GITEA
 gitea:

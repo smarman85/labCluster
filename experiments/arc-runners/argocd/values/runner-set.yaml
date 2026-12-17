@@ -1,0 +1,44 @@
+# Values for the arc-runner-set Application. Keep in step with ../../flux/runner-set/runner-set.yaml.
+# githubConfigUrl and runnerScaleSetName come from your settings (parameters in ../runner-set.yaml).
+# Pre-created secret with key github_token (PAT with access to that repo).
+githubConfigSecret: arc-github-secret
+# Scale to zero when idle; the listener pod in arc-systems asks GitHub for queued jobs.
+minRunners: 0
+maxRunners: 3
+# No Docker by default. Docker-in-Docker needs a privileged container, which a job could use to
+# escape into the k3d node and from there the whole colima VM. To enable it deliberately:
+#   1. uncomment the two lines below
+#   2. set pod-security.kubernetes.io/enforce: privileged on arc-runners (../../shared/namespace.yaml)
+# It stays on the dedicated CI node either way (nodeSelector below).
+# containerMode:
+#   type: dind
+# Runner image pinned, not the chart default `:latest`, because:
+#  - `:latest` makes Kubernetes use imagePullPolicy Always, so every ephemeral runner pod
+#    (one per job) checks ghcr.io again. A pinned tag defaults to IfNotPresent and reuses the node cache.
+#  - ghcr.io pulls are slow from this lab (~0.8 MB/s): the first pull of this ~380 MB image
+#    took ~7.5 min. Each node, and each rebuilt cluster, pays that once. Accepted for now; a
+#    k3d pull-through cache registry would remove it if it becomes a problem.
+#  - Reproducible: every job runs the same runner version until this is bumped on purpose.
+# Bump: pick a tag from github.com/actions/runner/releases (GitHub stops accepting
+# runners that fall too far behind, so don't let this sit for months).
+template:
+  spec:
+    # No Kubernetes API token in runner pods: a job can't talk to the cluster API at all.
+    # (The chart's service account for runners already has no permissions; this removes the token.)
+    automountServiceAccountToken: false
+    # Only on the CI node (`make arc-runner-node` labels and taints it), so jobs never share
+    # a node with apps, Gitea, or Flux.
+    nodeSelector:
+      workload: ci
+    tolerations:
+      - key: ci
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:2.339.1
+        command: ["/home/runner/run.sh"]
+controllerServiceAccount:
+  name: arc-controller-gha-rs-controller
+  namespace: arc-systems

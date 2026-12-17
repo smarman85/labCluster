@@ -1,0 +1,51 @@
+# ARC runner scale set, managed by Argo CD. Applied by `make arc-scale-set-argocd`, which fills the
+# __PLACEHOLDERS__ from your settings (ARC_GITHUB_CONFIG_URL must be a private repo, see ../README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arc-runner-set
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    # 1. Namespace (Pod Security) + NetworkPolicy, shared with the Flux setup. Sync wave -1, so
+    #    they exist before any runner pod can start.
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      path: experiments/arc-runners/shared
+    # 2. The runner set chart, with values from this repo (source 3, referenced as $values).
+    - repoURL: ghcr.io/actions/actions-runner-controller-charts
+      chart: gha-runner-scale-set
+      targetRevision: 0.15.1
+      helm:
+        releaseName: labcluster-k3d
+        valueFiles:
+          - $values/experiments/arc-runners/argocd/values/runner-set.yaml
+        # Per-user settings; everything else is in the values file.
+        parameters:
+          - name: githubConfigUrl
+            value: __ARC_GITHUB_CONFIG_URL__
+          - name: runnerScaleSetName
+            value: __ARC_RUNNER_SET_NAME__
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arc-runners
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # The AutoscalingRunnerSet CRD comes from arc-controller; don't fail before it exists.
+      - SkipDryRunOnMissingResource=true
+    # Argo CD has no dependsOn between Applications: retry until the controller is up.
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 3m

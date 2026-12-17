@@ -3,3 +3,6 @@ sensitive/**
 .agents/
 skills-lock.json
 .claude/
+
+# Personal settings for the Makefile (e.g. ARC_GITHUB_CONFIG_URL)
+config.local.mk

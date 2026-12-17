@@ -16,10 +16,10 @@ permissions:
   pull-requests: write
 jobs:
   tag-and-create-pr:
-    # Hosted by GitHub
-    # runs-on: ubuntu-latest
-    # Hosted by me in my labCluster
-    runs-on: self-hosted
+    # GitHub-hosted: this repo is public, so no self-hosted runners are registered on it (anyone
+    # could send jobs to them through fork PRs). Self-hosted runners live on a private repo; see
+    # experiments/arc-runners/README.md.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:

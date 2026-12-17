@@ -1,0 +1,8 @@
+# Security settings for runner pods, used by both the Flux and the Argo CD setup. Edit here once.
+# Deployed together with the runner set (same Flux Kustomization / Argo CD Application), and
+# before it (sync-wave -1 for Argo CD), so no runner pod ever starts without them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - network-policy.yaml

@@ -1,4 +1,4 @@
-# A runner scale set registered on the repo. The name below is what workflows put in `runs-on`.
+# A runner scale set registered on ARC_GITHUB_CONFIG_URL. Workflows target it with `runs-on: <runnerScaleSetName>`.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -7,10 +7,6 @@ metadata:
 spec:
   interval: 30m
   releaseName: labcluster-k3d
-  # Needs the controller's CRDs and ServiceAccount to exist first.
-  dependsOn:
-    - name: arc-controller
-      namespace: arc-systems
   chartRef:
     kind: OCIRepository
     name: gha-runner-scale-set
@@ -22,16 +18,23 @@ spec:
     remediation:
       retries: 3
   values:
-    githubConfigUrl: https://github.com/smarman85/labCluster
-    # Pre-created secret with key github_token (classic PAT with repo scope).
+    # ${...} are filled by Flux from the arc-scale-set-config ConfigMap (postBuild in ../arc-scale-sets.yaml).
+    # Keep in step with ../../argocd/values/runner-set.yaml.
+    # Use a PRIVATE repo: on a public repo, anyone can open a fork PR whose workflow runs here (../../README.md).
+    githubConfigUrl: ${ARC_GITHUB_CONFIG_URL}
+    # Pre-created secret with key github_token (PAT with access to that repo).
     githubConfigSecret: arc-github-secret
-    runnerScaleSetName: labcluster-k3d
+    runnerScaleSetName: ${ARC_RUNNER_SET_NAME:=labcluster-k3d}
     # Scale to zero when idle; the listener pod in arc-systems asks GitHub for queued jobs.
     minRunners: 0
     maxRunners: 3
-    # Docker-in-docker sidecar, same as the legacy RunnerDeployment.
-    containerMode:
-      type: dind
+    # No Docker by default. Docker-in-Docker needs a privileged container, which a job could use to
+    # escape into the k3d node and from there the whole colima VM. To enable it deliberately:
+    #   1. uncomment the two lines below
+    #   2. set pod-security.kubernetes.io/enforce: privileged on arc-runners (../../shared/namespace.yaml)
+    # It stays on the dedicated CI node either way (nodeSelector below).
+    # containerMode:
+    #   type: dind
     # Runner image pinned, not the chart default `:latest`, because:
     #  - `:latest` makes Kubernetes use imagePullPolicy Always, so every ephemeral runner pod
     #    (one per job) checks ghcr.io again. A pinned tag defaults to IfNotPresent and reuses the node cache.
@@ -43,6 +46,18 @@ spec:
     # runners that fall too far behind, so don't let this sit for months).
     template:
       spec:
+        # No Kubernetes API token in runner pods: a job can't talk to the cluster API at all.
+        # (The chart's service account for runners already has no permissions; this removes the token.)
+        automountServiceAccountToken: false
+        # Only on the CI node (`make arc-runner-node` labels and taints it), so jobs never share
+        # a node with apps, Gitea, or Flux.
+        nodeSelector:
+          workload: ci
+        tolerations:
+          - key: ci
+            operator: Equal
+            value: "true"
+            effect: NoSchedule
         containers:
           - name: runner
             image: ghcr.io/actions/actions-runner:2.339.1

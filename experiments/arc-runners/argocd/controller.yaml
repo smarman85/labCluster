@@ -1,0 +1,40 @@
+# ARC controller, managed by Argo CD. Applied by `make arc-scale-set-argocd`.
+# One controller per cluster; it serves every runner scale set.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: arc-controller
+  namespace: argocd
+  # Removing the Application also deletes what it deployed (`make remove-arc-scale-set`).
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/actions/actions-runner-controller-charts
+    chart: gha-runner-scale-set-controller
+    # Keep in lockstep with runner-set.yaml and ../flux/*/source.yaml.
+    targetRevision: 0.15.1
+    helm:
+      # Fixes the controller ServiceAccount name (<release>-gha-rs-controller) the runner set references.
+      releaseName: arc-controller
+      valuesObject:
+        flags:
+          # ARC copies the runner set's labels onto the objects it creates (listener, runner pods...).
+          # Argo CD 2.x tracks ownership by the app.kubernetes.io/instance label, so it would treat
+          # those objects as its own, see them missing from Git, and prune them. Don't copy Argo's labels.
+          # (Argo CD 3.x tracks by annotation and isn't affected; harmless there.) See ARC issue #3533.
+          excludeLabelPropagationPrefixes:
+            - argocd.argoproj.io/instance
+            - app.kubernetes.io/instance
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: arc-systems
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply.
+      - ServerSideApply=true

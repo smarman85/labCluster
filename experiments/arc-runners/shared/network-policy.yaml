@@ -1,0 +1,43 @@
+# Runner pods can reach the internet (GitHub, registries, package mirrors) but nothing private:
+# no other pods, no Services, no k3d nodes or ingress, no colima/Mac host, no LAN.
+# k3s enforces NetworkPolicy out of the box (embedded kube-router).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runners-internet-only
+  namespace: arc-runners
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress rules: nothing may connect to runner pods.
+  ingress: []
+  egress:
+    # Cluster DNS, or jobs can't resolve github.com.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Public internet only. The excluded ranges cover k3s pods (10.42/16) and Services (10.43/16),
+    # the k3d node subnet (172.30.99.0/24), colima's host network (192.168.5.0/24), and your LAN.
+    # Behind a proxy on a private address? Add a rule allowing just that IP and port.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
