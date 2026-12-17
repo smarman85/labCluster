@@ -183,7 +183,7 @@ Everything except Bookinfo comes back from Git. That's the point.
 | `ERROR: wrong context` | `kubectl config use-context k3d-lab`. The targets refuse to run against any other cluster. |
 | `docker network k3d-lab already exists` | Leftover from an old cluster: `docker network rm k3d-lab` |
 | Port 8080/8443/6445 in use | Another cluster or app is using it. `k3d cluster list`, then stop whatever is using the port. |
-| `*.localhost` doesn't resolve | Use Chrome/Firefox, or `curl -H 'Host: sample.localhost' http://127.0.0.1:8080` |
+| `*.localhost` doesn't resolve | macOS and systemd-resolved Linux resolve any `*.localhost` to 127.0.0.1, so no `/etc/hosts` entries are needed. Elsewhere, add `127.0.0.1 <name>.localhost` to `/etc/hosts`, or use `curl -H 'Host: sample.localhost' http://127.0.0.1:8080` |
 | `sample-app` is `Unknown` / "repository not found" | The fork is private or the `repoURL` has a typo. |
 | Pushed but nothing changed | Click **Refresh** (polling is about every 3 min) and check `targetRevision` is your branch. |
 | Containers restart after a laptop reboot | `make stop-k3d` before stopping Docker; `make start-k3d` after. Recovery: `make fix-k3d-nodes`. |
