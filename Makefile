@@ -724,10 +724,20 @@ arc-runner-node: check-context
 # Creates arc-runners with its Pod Security labels first, then the token secret in it.
 # The PAT must have access to ARC_GITHUB_CONFIG_URL. Classic PAT: repo scope. Fine-grained: Administration
 # read/write on that repo. Delete arc-runners/arc-github-secret to replace it.
+# Token source, in order: the secret already on the cluster; ARC_TOKEN_FILE (a Secret manifest with
+# github_token in stringData or data; sensitive/ is gitignored); otherwise a hidden prompt.
+ARC_TOKEN_FILE ?= sensitive/arc-runner.yaml
 set-arc-scale-set-secret: check-context
 	kubectl apply -f $(ARC_DIR)/shared/namespace.yaml
 	@if kubectl -n arc-runners get secret arc-github-secret >/dev/null 2>&1; then \
 	  echo "arc-runners/arc-github-secret exists (delete it to replace the token)"; \
+	elif [ -f "$(ARC_TOKEN_FILE)" ]; then \
+	  command -v yq >/dev/null || { echo "ERROR: yq is needed to read $(ARC_TOKEN_FILE)"; exit 1; }; \
+	  yq -r '.stringData.github_token // (.data.github_token | select(. != null) | @base64d) // ""' "$(ARC_TOKEN_FILE)" | tr -d '\n' | \
+	    kubectl -n arc-runners create secret generic arc-github-secret --from-file=github_token=/dev/stdin && \
+	  echo "token read from $(ARC_TOKEN_FILE)"; \
+	  [ -n "$$(kubectl -n arc-runners get secret arc-github-secret -o jsonpath='{.data.github_token}')" ] || { \
+	    echo "ERROR: no github_token in $(ARC_TOKEN_FILE)"; kubectl -n arc-runners delete secret arc-github-secret; exit 1; }; \
 	else \
 	  read -s -p "GitHub PAT for $(ARC_GITHUB_CONFIG_URL): " PAT && echo && \
 	  kubectl -n arc-runners create secret generic arc-github-secret --from-literal=github_token="$$PAT"; \
