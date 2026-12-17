@@ -13,6 +13,35 @@ for now. Everything for today is in `onboarding.mk`; run `make onboard-<tab>` to
 
 ---
 
+## Why this matters
+
+The point of today isn't Argo CD. It's **GitOps**, the model Argo CD and Flux both implement:
+
+1. **Git holds the desired state.** What should run, at which version, with which config, all in files.
+2. **A controller in the cluster makes reality match.** It watches the repo and applies what changed.
+3. **Drift gets corrected.** If someone changes the cluster by hand, the controller puts it back.
+4. **Every change is a commit.** It gets reviewed, has an author, and can be reverted. "What's running and
+   why?" is answered by `git log`, not by asking around.
+
+Without it, a cluster ends up as the sum of everyone's `kubectl apply`: nobody can say exactly what's
+in it, review is optional, and rebuilding it depends on someone's memory. With it, the cluster is
+disposable and the repo is what matters. You'll prove that in step 5 by deleting everything and
+getting it back from Git.
+
+**Why Argo CD first?** Its UI shows the model working: the resource tree, sync status, diffs, and
+history. You can watch drift get reverted. Flux implements the same model with a Git-first, CLI-first
+workflow. Later sessions deploy this same sample app with Flux, from the same files, to show that
+the controller is replaceable and the model is what you're learning.
+
+**What carries over to real clusters**
+- Change Git, not the cluster. If a fix only exists in the cluster, it will be reverted, or lost on the next rebuild.
+- Know who owns what: the platform owns shared pieces (the Gateway, the root app); each app owns its
+  own manifests and routes in its own namespace.
+- When something doesn't deploy, work through the layers: Git → controller sync status → Kubernetes
+  objects and events → pods and logs. Most debugging is finding which layer stopped.
+
+---
+
 ## 0. Before the session
 
 Install:
