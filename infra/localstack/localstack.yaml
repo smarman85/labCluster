@@ -20,6 +20,10 @@ spec:
     - repoURL: https://github.com/smarman85/labCluster
       targetRevision: main
       ref: values
+    # 3. The HTTPRoute (http://localstack.localhost:8080).
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      path: infra/localstack/route
   destination:
     server: https://kubernetes.default.svc
     namespace: localstack

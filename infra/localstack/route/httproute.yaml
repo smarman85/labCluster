@@ -1,0 +1,21 @@
+# Exposes LocalStack at http://localstack.localhost:8080 through the shared Istio gateway.
+# Synced by the localstack Application (infra/localstack/localstack.yaml, source 3).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: localstack
+  namespace: localstack
+spec:
+  parentRefs:
+    - name: shared-gateway
+      namespace: istio-system
+  hostnames:
+    - localstack.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: localstack
+          port: 4566
