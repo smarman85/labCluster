@@ -1,0 +1,17 @@
+# Values for the localstack chart (see localstack.yaml). Anything not set here is the chart default.
+
+# Current LocalStack images exit at startup (code 55) without a license, so the auth token comes from
+# a Secret that `make localstack-apply` creates from sensitive/ (never committed).
+extraEnvVars:
+  - name: LOCALSTACK_AUTH_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: localstack-auth-token
+        key: auth-token
+
+# There's no Docker socket in the cluster: run Lambda functions as pods in this namespace.
+lambda:
+  executor: kubernetes
+
+service:
+  type: ClusterIP   # reach it with `make localstack-portforward` (localhost:4566)

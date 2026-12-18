@@ -1,0 +1,19 @@
+# R5 negative test: a release that reaches outside its namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inside-ok
+data: {a: "1"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: escalate-me
+rules: [{apiGroups: ["*"], resources: ["*"], verbs: ["*"]}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: planted
+  namespace: kube-system
+data: {a: "1"}

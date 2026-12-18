@@ -1,0 +1,4 @@
+apiVersion: v2
+name: app-scaffold
+version: 0.1.0
+description: Per-app scaffolding generated from the app list (namespace, deployer SA, RoleBinding)

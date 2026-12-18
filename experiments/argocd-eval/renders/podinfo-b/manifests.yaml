@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: podinfo-b
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: podinfo-b}}
+  template:
+    metadata: {labels: {app: podinfo-b}}
+    spec:
+      containers:
+        - name: podinfo
+          image: ghcr.io/stefanprodan/podinfo:6.7.1
+          env: [{name: PODINFO_UI_MESSAGE, value: "podinfo-b v1"}]
+          ports: [{name: http, containerPort: 9898}]
+          resources: {requests: {cpu: 10m, memory: 32Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: podinfo-b
+spec:
+  selector: {app: podinfo-b}
+  ports: [{name: http, port: 9898, targetPort: http}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: podinfo-b-settings
+data:
+  owner: "podinfo-b release"

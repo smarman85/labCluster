@@ -579,7 +579,13 @@ csi-driver:
 csi-driver-aws:
 	kubectl apply -f ./infra/csi-driver/aws-addon.yaml
 
-localstack-apply:
+LOCALSTACK_TOKEN_FILE ?= sensitive/localstack-auth-token.yaml
+
+# The token Secret goes in first (from the gitignored sensitive/ dir), then the Application.
+localstack-apply: check-context
+	@[ -f $(LOCALSTACK_TOKEN_FILE) ] || { echo "ERROR: $(LOCALSTACK_TOKEN_FILE) not found; copy infra/localstack/auth-token-secret.example.yaml there and add your token"; exit 1; }
+	kubectl create namespace localstack --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f $(LOCALSTACK_TOKEN_FILE)
 	kubectl apply -f ./infra/localstack/localstack.yaml
 
 localstack-portforward:
