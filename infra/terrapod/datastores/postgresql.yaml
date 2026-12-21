@@ -1,0 +1,104 @@
+# Lab-only fixed credentials. The chart reads the DSN from key `url` (postgresql.existingSecret).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: terrapod-postgresql
+  labels:
+    app.kubernetes.io/component: postgresql
+type: Opaque
+stringData:
+  password: terrapod-lab
+  url: postgresql+asyncpg://terrapod:terrapod-lab@terrapod-postgresql:5432/terrapod
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: terrapod-postgresql-data
+  labels:
+    app.kubernetes.io/component: postgresql
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: terrapod-postgresql
+  labels:
+    app.kubernetes.io/component: postgresql
+spec:
+  selector:
+    app.kubernetes.io/name: terrapod
+    app.kubernetes.io/instance: terrapod
+    app.kubernetes.io/component: postgresql
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: terrapod-postgresql
+  labels:
+    app.kubernetes.io/component: postgresql
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: terrapod
+      app.kubernetes.io/instance: terrapod
+      app.kubernetes.io/component: postgresql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: terrapod
+        app.kubernetes.io/instance: terrapod
+        app.kubernetes.io/component: postgresql
+    spec:
+      securityContext:
+        fsGroup: 999   # official image starts as root, then drops to postgres
+      containers:
+        - name: postgresql
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              value: terrapod
+            - name: POSTGRES_DB
+              value: terrapod
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: terrapod-postgresql
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "terrapod", "-d", "terrapod"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "terrapod", "-d", "terrapod"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: terrapod-postgresql-data

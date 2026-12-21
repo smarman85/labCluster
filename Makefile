@@ -591,6 +591,11 @@ localstack-apply: check-context
 localstack-portforward:
 	kubectl -n localstack port-forward svc/localstack 4566:4566 &
 
+# Both Applications (datastores + chart). The chart's migrations PreSync hook retries until Postgres is up.
+# UI/API: http://terrapod.localhost:8080 (admin / terrapod).
+terrapod-apply: check-context
+	kubectl apply -f ./infra/terrapod/terrapod.yaml
+
 ollama:
 	kubectl apply -f ./infra/ollama/local-path.yaml
 	kubectl patch storageclass local-path -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'

@@ -1,0 +1,22 @@
+# Exposes Terrapod at http://terrapod.localhost:8080 through the shared Istio gateway.
+# Synced by the terrapod Application (infra/terrapod/terrapod.yaml, source 3).
+# terrapod-web is the BFF: it serves the UI and proxies the API (/api/v2, /.well-known/...).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: terrapod
+  namespace: terrapod
+spec:
+  parentRefs:
+    - name: shared-gateway
+      namespace: istio-system
+  hostnames:
+    - terrapod.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: terrapod-web
+          port: 3000

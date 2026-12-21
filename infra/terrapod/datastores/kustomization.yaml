@@ -1,0 +1,11 @@
+# Postgres + Redis for Terrapod (see ../terrapod.yaml for why these aren't the chart's embedded ones).
+# Mirrors the chart's embedded-postgresql.yaml / embedded-redis.yaml (2.0.1) minus the Helm hook annotations.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/name: terrapod
+      app.kubernetes.io/instance: terrapod
+resources:
+  - postgresql.yaml
+  - redis.yaml

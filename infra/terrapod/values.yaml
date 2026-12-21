@@ -1,0 +1,64 @@
+# Values for the terrapod chart (see terrapod.yaml). Anything not set here is the chart default.
+# Based on the chart's values-eval.yaml (zero external deps, local admin, agent runs on k8s Jobs),
+# but with the datastores supplied by datastores/ instead of the chart's hook-based embedded ones.
+# Lab only: fixed credentials, single replicas, no backups.
+
+fullnameOverride: terrapod
+
+# Datastores from infra/terrapod/datastores (terrapod-datastores Application).
+postgresql:
+  deploy: false
+  existingSecret: terrapod-postgresql
+  existingSecretKey: url
+redis:
+  deploy: false
+  url: redis://terrapod-redis:6379
+
+# Filesystem object storage (chart default backend); small PVC on k3d's local-path class.
+storage:
+  filesystem:
+    persistence:
+      enabled: true
+      size: 2Gi
+
+api:
+  replicas: 1
+  # RWO storage PVC: replace the pod rather than surge, or the new pod sits Pending.
+  strategy:
+    maxSurge: 0
+    maxUnavailable: 1
+  config:
+    external_url: "http://terrapod.localhost:8080"
+    auth:
+      local_enabled: true
+      bound_token_idle_days: 0   # don't expire CLI tokens for lack of a browser login
+    storage:
+      backend: filesystem
+      filesystem:
+        # Runner Jobs fetch presigned URLs from this; must be the in-cluster API service.
+        base_url: "http://terrapod-api:8000"
+  ephemeralStorage:
+    enabled: false
+
+web:
+  replicas: 1
+
+# Exposed through the shared Istio gateway (route/httproute.yaml), not an Ingress.
+ingress:
+  enabled: false
+
+# Server-side plan/apply on runner Jobs, joined to the pool the bootstrap job seeds.
+listener:
+  enabled: true
+  joinToken: "lab-join-token-not-for-real-use"
+
+# Seeds the local admin and the agent pool. PreSync under Argo CD (runs every sync; idempotent),
+# so the pool exists before the listener starts.
+bootstrap:
+  hook: "pre-install,pre-upgrade"
+  hookWeight: "-3"
+  adminEmail: admin
+  adminPassword: terrapod
+  poolName: lab-pool
+  poolToken: "lab-join-token-not-for-real-use"
+  sampleWorkspace: true

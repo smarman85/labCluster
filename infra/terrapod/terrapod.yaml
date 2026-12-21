@@ -1,0 +1,72 @@
+# Terrapod (https://github.com/mattrobinsonsre/terrapod), managed by Argo CD as two Applications.
+# Apply with `make terrapod-apply`; UI and Terraform API at http://terrapod.localhost:8080
+# (local login admin / terrapod).
+#
+# Why two: the chart's built-in eval datastores (postgresql.deploy / redis.deploy) are Helm
+# pre-install hooks with no delete policy. Argo CD runs them as PreSync hooks on EVERY sync and
+# defaults to delete-and-recreate, so the Postgres PVC would be wiped on every commit to this repo.
+# Instead the datastores are plain, pruned-only-on-removal resources in their own Application, and
+# the chart is pointed at them.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: terrapod-datastores
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/smarman85/labCluster
+    targetRevision: main
+    path: infra/terrapod/datastores
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: terrapod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+  revisionHistoryLimit: 2
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: terrapod
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    # 1. The published chart (chart version == release tag without the "v"; latest stable 2.0.x),
+    #    with values from this repo (source 2, referenced as $values). Argo CD 3.1+ reads oci:// natively.
+    - repoURL: oci://ghcr.io/mattrobinsonsre/terrapod
+      targetRevision: 2.0.1
+      path: .
+      helm:
+        releaseName: terrapod
+        valueFiles:
+          - $values/infra/terrapod/values.yaml
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      ref: values
+    # 3. The HTTPRoute (http://terrapod.localhost:8080).
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      path: infra/terrapod/route
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: terrapod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    # The migrations PreSync hook fails if the datastores aren't up yet (first install); retry until they are.
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+  revisionHistoryLimit: 2
