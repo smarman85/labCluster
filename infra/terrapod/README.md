@@ -128,6 +128,11 @@ terraform {
 ```
 Run `terraform login terrapod.localhost:8443`, then `terraform init` and `terraform plan`. The workspace's execution mode decides where the plan runs: `agent` runs it on `lab-pool`, `local` runs it on your machine with Terrapod storing state.
 
+Gotchas (found while testing):
+- A workspace created by `terraform init` starts in **`local`** execution mode with no pool. To run in the cluster, set execution mode `agent` and pool `lab-pool` (in the UI, or `PATCH /api/tfe/v2/workspaces/{id}` with `{"execution-mode": "agent", "agent-pool-id": "apool-..."}`).
+- The lab's default engine is **OpenTofu** (`execution-backend: tofu`), but the version comes from your CLI. Terraform 1.17.3 → "tofu 1.17.3" → the binary download fails. Set the workspace's `execution-backend` to `terraform` (or use the `tofu` CLI).
+- Verified 2026-12-21: `terraform init` and `plan` from macOS against `cli-demo`, running on a runner Job in `lab-pool` (the Checkov scan ran and passed).
+
 ## Poking at it
 
 ```sh
