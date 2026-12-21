@@ -29,6 +29,11 @@ api:
     maxUnavailable: 1
   config:
     external_url: "http://terrapod.localhost:8080"
+    # Ownership is informational: creating a workspace doesn't grant admin on it, so access comes
+    # from roles alone (engineers with a read role can't run anything on a workspace they create).
+    # Platform admins and the audit role are unaffected.
+    rbac:
+      owner_grants_admin: false
     auth:
       local_enabled: true
       bound_token_idle_days: 0   # don't expire CLI tokens for lack of a browser login
