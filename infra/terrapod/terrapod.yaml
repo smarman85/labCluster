@@ -1,5 +1,5 @@
 # Terrapod (https://github.com/mattrobinsonsre/terrapod), managed by Argo CD as two Applications.
-# Apply with `make terrapod-apply`; UI and Terraform API at http://terrapod.localhost:8080
+# Apply with `make terrapod-apply`; UI and Terraform API at https://terrapod.localhost:8443
 # (local login admin / terrapod).
 #
 # Why two: the chart's built-in eval datastores (postgresql.deploy / redis.deploy) are Helm
@@ -49,7 +49,7 @@ spec:
     - repoURL: https://github.com/smarman85/labCluster
       targetRevision: main
       ref: values
-    # 3. The HTTPRoute (http://terrapod.localhost:8080).
+    # 3. The HTTPRoute (https://terrapod.localhost:8443).
     - repoURL: https://github.com/smarman85/labCluster
       targetRevision: main
       path: infra/terrapod/route

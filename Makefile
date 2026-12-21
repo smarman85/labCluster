@@ -134,6 +134,37 @@ install-certs:
 		--dry-run=client -o yaml | kubectl apply -f -
 	$(MAKE) install-mkcert-ca
 
+#### LAB TLS (shared Istio gateway) ####
+# A lab CA + one server cert with explicit SANs (no *.localhost wildcard: many clients reject a
+# wildcard directly under a TLD). Everything lands in sensitive/tls (gitignored). The gateway serves
+# it on its HTTPS listener: https://<name>.localhost:8443 (k3d maps 8443 -> 443).
+# Add a name: TLS_HOSTS="terrapod.localhost foo.localhost" make lab-tls   (re-issues the server cert; the CA is kept)
+TLS_DIR := sensitive/tls
+TLS_HOSTS ?= terrapod.localhost argocd.localhost localhost
+
+lab-tls: check-context
+	@mkdir -p $(TLS_DIR)
+	@[ -f $(TLS_DIR)/lab-ca.key ] || { \
+	  printf '[req]\ndistinguished_name=dn\n[dn]\n[v3_ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' > $(TLS_DIR)/ca.cnf && \
+	  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 -subj "/CN=labCluster local CA" \
+	    -config $(TLS_DIR)/ca.cnf -extensions v3_ca -keyout $(TLS_DIR)/lab-ca.key -out $(TLS_DIR)/lab-ca.pem && \
+	  echo "created CA $(TLS_DIR)/lab-ca.pem (trust it once: make lab-tls-trust)"; }
+	@sans=$$(for h in $(TLS_HOSTS); do printf 'DNS:%s,' $$h; done)IP:127.0.0.1; \
+	  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=$$sans\n" > $(TLS_DIR)/server.ext && \
+	  openssl req -newkey rsa:2048 -nodes -sha256 -subj "/CN=$(firstword $(TLS_HOSTS))" \
+	    -keyout $(TLS_DIR)/lab-gateway.key -out $(TLS_DIR)/lab-gateway.csr && \
+	  openssl x509 -req -sha256 -days 397 -in $(TLS_DIR)/lab-gateway.csr -extfile $(TLS_DIR)/server.ext \
+	    -CA $(TLS_DIR)/lab-ca.pem -CAkey $(TLS_DIR)/lab-ca.key -CAcreateserial -out $(TLS_DIR)/lab-gateway.pem
+	kubectl -n istio-system create secret tls lab-gateway-tls \
+	  --cert=$(TLS_DIR)/lab-gateway.pem --key=$(TLS_DIR)/lab-gateway.key --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f config/istio/shared-gateway.yaml
+	kubectl -n istio-system wait --for=condition=Programmed gateway/shared-gateway --timeout=120s
+
+# Trust the lab CA in your login keychain (macOS prompts for your password). Needed by the
+# terraform/tofu CLI on macOS, which only trusts the keychain (SSL_CERT_FILE is ignored there).
+lab-tls-trust:
+	security add-trusted-cert -r trustRoot -p ssl -k $$HOME/Library/Keychains/login.keychain-db $(TLS_DIR)/lab-ca.pem
+
 #### NAMESPACES ####
 create-namespaces:
 	kubectl create namespace argo

@@ -28,7 +28,8 @@ api:
     maxSurge: 0
     maxUnavailable: 1
   config:
-    external_url: "http://terrapod.localhost:8080"
+    # HTTPS listener on the shared gateway (`make lab-tls`); the terraform/tofu CLI requires HTTPS.
+    external_url: "https://terrapod.localhost:8443"
     # Ownership is informational: creating a workspace doesn't grant admin on it, so access comes
     # from roles alone (engineers with a read role can't run anything on a workspace they create).
     # Platform admins and the audit role are unaffected.

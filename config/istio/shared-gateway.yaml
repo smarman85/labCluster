@@ -1,3 +1,7 @@
+# Shared Gateway API gateway. Routes without a sectionName attach to both listeners, so every
+# HTTPRoute is served on http://<host>:8080 and https://<host>:8443 (k3d maps 8080->80, 8443->443).
+# The HTTPS cert (Secret lab-gateway-tls) comes from `make lab-tls`; it only covers the names in
+# TLS_HOSTS, so other hosts get a name-mismatch warning over HTTPS (HTTP is unaffected).
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -9,6 +13,17 @@ spec:
   - name: http
     port: 80
     protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: All
+  - name: https
+    port: 443
+    protocol: HTTPS
+    tls:
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          name: lab-gateway-tls
     allowedRoutes:
       namespaces:
         from: All
