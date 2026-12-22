@@ -60,6 +60,13 @@ aws --profile localstack sqs list-queues     # profile: see "LocalStack" below
 terraform destroy
 ```
 
+What you'll see:
+- **`terraform plan` is speculative** (plan-only) and can never be applied. `terraform apply` starts a new run, plans again, and your `yes` confirms it in Terrapod (the same as **Confirm & apply** in the UI).
+- **`Saved the plan to: /workspace/src/tfplan`** is a path inside the runner pod, so ignore the "run terraform apply" hint after it.
+- **The timestamped `[info]` lines** (`plan completed`, `plan-artifacts tar built`) come from Terrapod's runner wrapper, not Terraform. The plan text may appear twice around them.
+- **`kubectl -n terrapod get jobs,pods -w`** in another terminal shows separate `tprun-…-plan` and `tprun-…-apply` Jobs.
+- **The queue URL looks like `http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/terrapod-cli-demo`.** That's LocalStack's URL format; account `000000000000` is what the `test` keys map to.
+
 `TF_CLI_CONFIG_FILE` is the CLI config `make terrapod-up` writes: it holds the lab token, so
 there's no `terraform login`. If your `terraform` isn't 1.17.3, set `terraform_version` in
 `sensitive/terrapod.tfvars` to match it and re-run `make terrapod-config`.
@@ -86,8 +93,8 @@ sequenceDiagram
 ### Try it: VCS-driven (optional)
 
 Terrapod polls **your fork** every 15s (the lab has no webhooks; GitHub can't reach it) and runs
-`merge_then_apply`: a PR gets a speculative plan and a commit status, a merge to `main` gets a real
-plan that you confirm in the UI. Two workspaces, each watching only its own directory:
+`merge_then_apply`: a PR gets a speculative plan, a PR comment and commit statuses; a merge to
+`main` gets a real plan that you confirm in the UI. Two workspaces, each watching only its own directory:
 
 | Workspace | Directory | What it does |
 |---|---|---|
@@ -106,8 +113,18 @@ Setup, once:
 5. Run `make terrapod-config`. The plan adds the VCS connection and the two workspaces.
 6. Check what GitHub thinks the App can see: `infra/terrapod/scripts/github_app_check.sh <installation-id>`.
 
-Then: branch, change `greeting` in `infra/terrapod/demo/localstack/main.tf`, and open a PR **into
-your fork's `main`**. PRs into the upstream repo are fork PRs, which Terrapod doesn't plan.
+Then, from your fork's root:
+
+```sh
+git switch -c try-terrapod-pr
+sed -i '' 's/hello from a VCS-driven run/hello from my first PR/' infra/terrapod/demo/localstack/main.tf
+git commit -am "localstack-vcs: change greeting" && git push -u origin try-terrapod-pr
+gh pr create --fill            # or open it in the GitHub UI
+```
+
+Open the PR **into your fork's `main`**. PRs into the upstream repo are fork PRs, which Terrapod
+doesn't plan. Leave `localstack-vcs`'s first run (from when the workspace was created)
+unconfirmed, so you can watch the merge replace it.
 
 ```mermaid
 sequenceDiagram
@@ -120,7 +137,7 @@ sequenceDiagram
     TP->>GH: poll (every 15s)
     TP->>Job: speculative plan (localstack-vcs)
     Job->>LS: read only
-    TP->>GH: status terrapod/localstack-vcs
+    TP->>GH: PR comment + statuses terrapod/plan, terrapod/policy
     Dev->>GH: merge to main
     TP->>GH: poll
     TP->>Job: plan on main, run waits in "planned"
@@ -130,9 +147,26 @@ sequenceDiagram
     TP->>GH: status "Apply complete"
 ```
 
-Along the way you'll see:
-- A newer merge discards an older plan that hasn't been applied.
-- A plan is refused if state changed after it was made (another apply, a `state push`).
+What you'll see on the PR: a comment from Terrapod with a table of affected workspaces (plan
+summary, cost Δ, "will apply on merge"), plus aggregate statuses `terrapod/plan` (did every
+affected workspace plan?) and `terrapod/policy` (did the gates pass?), pinned to the PR head
+commit. Push again and the old plan is cancelled and replaced.
+
+The workspace's run list afterwards (first run at the bottom):
+
+| Run | Status | What happened |
+|---|---|---|
+| merge to `main` | **Applied** (plan + apply) | The real plan, which you confirmed. The only run that changed anything. |
+| your PR | **Planned** (plan only) | The speculative plan. "Planned" is final: plan-only runs never apply and are never superseded. |
+| workspace creation | **Discarded** (plan + apply) | The first plan of `main`, never confirmed. Superseded by the merge's run, so the outdated plan can never be applied. |
+
+All three say `vcs-poller`: polling found them, no webhooks involved. `basic-demo` doesn't react
+at all, because the PR didn't touch its directory.
+
+Things that surprise people:
+- **A plan compares the code with the workspace's *current state*, not with a pending run.** If the first run was never confirmed, the state is empty, so the PR plans `+2` (create both), not "1 to change".
+- **`Cost Δ` uses AWS's public prices** with default usage assumptions, so LocalStack resources get a real-looking estimate even though nothing is billed.
+- **A plan is refused if state changed after it was made** (another apply, a `state push`).
 - Engineers with `engineer-readonly` see everything except `terrapod-config`, and can't start or confirm runs.
 
 ## How it fits together
@@ -226,7 +260,7 @@ A wiped lab loses `terrapod-config`'s state along with everything it describes, 
 - **Adopting hand-made objects:** add `import {}` blocks (workspaces by name; varset vars as `varset_id/var_id`; roles by name; connections and varsets by id), apply, delete them.
 - **A new VCS workspace plans the current head straight away.** If its directory isn't pushed yet, that first run errors harmlessly.
 - **`trigger_prefixes` only adds directories.** A workspace at the repo root plans on every commit, which is why each demo has its own directory.
-- **Commit status links** point at `terrapod.localhost`, so they only open on your machine. On `main` the status is just the small ✓ next to the commit; on a PR it's in the checks box.
+- **Statuses and links:** Details links point at `terrapod.localhost`, so they only open on your machine. A PR gets aggregate statuses (`terrapod/plan`, `terrapod/policy`) and a comment; a commit on `main` gets a per-workspace status (`terrapod/<workspace>`), shown only as the small ✓ next to the commit.
 - **Runs stuck in `plan_queued` after the lab was off for a while?** The listener lost its identity: its certificate expired, and its single-use join token is spent. You'll see "Certificate expired" and "Invalid or expired join token" in `kubectl -n terrapod logs deploy/terrapod-listener`. Run `make terrapod-listener-rejoin`: it issues a fresh token, stores it in `terrapod-listener-join` (created by `make`, not the chart, so Argo CD doesn't revert it), resets the identity and restarts the listener. Certificates last 7 days in the lab (`agent_pools.listener_cert_ttl_seconds`) and renew at half that, so this only happens after ~3.5 days off.
 - **Argo CD syncs are slow** (about 3 minutes) because the bootstrap hook re-runs every sync. It's idempotent.
 - **Why the datastores are separate:** the chart's eval Postgres/Redis are Helm `pre-install` hooks without a delete policy. Argo CD would delete and recreate them, PVC included, on every sync, and regenerate the random DB password every render.
