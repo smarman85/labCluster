@@ -19,7 +19,7 @@ You need the base lab from [ONBOARDING.md](../../ONBOARDING.md) (k3d + Istio + A
 
 | Step | Command | Notes |
 |---|---|---|
-| 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | LocalStack Pro needs a token (free at app.localstack.cloud). |
+| 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | The LocalStack image needs an auth token (from your account at app.localstack.cloud; check which plan your team uses). |
 | 2. TLS | `make lab-tls-trust` | The base install already created a lab CA and the gateway's HTTPS certificate (`make lab-tls`, in `sensitive/tls/`). The `terraform` CLI requires HTTPS and on macOS only trusts the keychain, so trusting the CA asks for your password. A new CA (e.g. `sensitive/tls/` deleted) needs trusting again. |
 | 3. Terrapod | `make terrapod-up` | Installs Terrapod via Argo CD (from your fork), waits for it, creates a lab API token, and applies `config/` (review the plan, type `yes`). |
 | 4. CLI path | [Try it: CLI-driven](#try-it-cli-driven) | No GitHub needed. |

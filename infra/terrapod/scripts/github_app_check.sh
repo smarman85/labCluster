@@ -6,7 +6,9 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 KEY="${GITHUB_APP_KEY:-$REPO/sensitive/github-app.pem}"
-APP_ID="${GITHUB_APP_ID:-$(awk -F': *' '/^App_ID/{print $2}' "$REPO/sensitive/gh-terrapod.yaml" | tr -d "\"' ")}"
+# App ID: $GITHUB_APP_ID, else `app_id = ...` from sensitive/terrapod.tfvars (the file the README has you create).
+APP_ID="${GITHUB_APP_ID:-$(awk -F'= *' '/^[[:space:]]*app_id[[:space:]]*=/{gsub(/[^0-9]/,"",$2); print $2; exit}' "$REPO/sensitive/terrapod.tfvars" 2>/dev/null)}"
+[ -n "$APP_ID" ] || { echo "no App ID: set GITHUB_APP_ID or github.app_id in sensitive/terrapod.tfvars" >&2; exit 1; }
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
 hdr=$(printf '{"alg":"RS256","typ":"JWT"}' | b64)
