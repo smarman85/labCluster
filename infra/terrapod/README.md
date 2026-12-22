@@ -20,7 +20,7 @@ You need the base lab from [ONBOARDING.md](../../ONBOARDING.md) (k3d + Istio + A
 | Step | Command | Notes |
 |---|---|---|
 | 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | LocalStack Pro needs a token (free at app.localstack.cloud). |
-| 2. TLS | `make lab-tls` then `make lab-tls-trust` | The `terraform` CLI requires HTTPS. On macOS it only trusts the keychain, so trusting the CA asks for your password. |
+| 2. TLS | `make lab-tls-trust` | The base install already created a lab CA and the gateway's HTTPS certificate (`make lab-tls`, in `sensitive/tls/`). The `terraform` CLI requires HTTPS and on macOS only trusts the keychain, so trusting the CA asks for your password. A new CA (e.g. `sensitive/tls/` deleted) needs trusting again. |
 | 3. Terrapod | `make terrapod-up` | Installs Terrapod via Argo CD (from your fork), waits for it, creates a lab API token, and applies `config/` (review the plan, type `yes`). |
 | 4. CLI path | [Try it: CLI-driven](#try-it-cli-driven) | No GitHub needed. |
 | 5. GitHub path (optional) | [Try it: VCS-driven](#try-it-vcs-driven-optional) | Needs a GitHub App on your fork. |
@@ -32,7 +32,7 @@ http://localstack.localhost:8080.
 flowchart TD
     A["Base lab: ONBOARDING.md<br/>k3d + Istio + Argo CD, from your fork"] --> B
     B["sensitive/localstack-auth-token.yaml<br/>make localstack-apply"] --> C
-    C["make lab-tls<br/>make lab-tls-trust (password prompt)"] --> D
+    C["make lab-tls-trust<br/>(password prompt; CA made by the base install)"] --> D
     subgraph up["make terrapod-up"]
       D["terrapod-apply<br/>Argo CD: datastores + chart"] --> E["terrapod-wait<br/>both apps Healthy"]
       E --> F["terrapod-token<br/>sensitive/terrapod-token"]

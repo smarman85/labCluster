@@ -674,8 +674,9 @@ terrapod-up: check-context
 	$(MAKE) terrapod-apply
 	$(MAKE) terrapod-wait
 	@kubectl -n istio-system get secret lab-gateway-tls >/dev/null 2>&1 || $(MAKE) lab-tls
-	@security find-certificate -c "labCluster local CA" $$HOME/Library/Keychains/login.keychain-db >/dev/null 2>&1 || \
-	  { echo "ERROR: lab CA not trusted yet; run: make lab-tls-trust (then re-run make terrapod-up)"; exit 1; }
+	@fp=$$(openssl x509 -noout -fingerprint -sha1 -in sensitive/tls/lab-ca.pem | cut -d= -f2 | tr -d :); \
+	security find-certificate -a -Z -c "labCluster local CA" $$HOME/Library/Keychains/login.keychain-db 2>/dev/null | grep -q "SHA-1 hash: $$fp" || \
+	  { echo "ERROR: this lab CA (sensitive/tls/lab-ca.pem) isn't in your keychain yet; run: make lab-tls-trust (then re-run make terrapod-up)"; exit 1; }
 	$(MAKE) terrapod-config
 
 # A lab API token for admin (30 days), kept in sensitive/terrapod-token: used by the provider
@@ -1017,10 +1018,10 @@ k3d-istio-base:
 k3d-istiod:
 	helm install istiod istio/istiod -n istio-system --wait
 
-# Shared Gateway API gateway; istio auto-provisions the gateway deployment/service
+# Shared Gateway API gateway; istio auto-provisions the gateway deployment/service. Goes through
+# lab-tls: the HTTPS listener needs its cert Secret first, or the whole Gateway stays Programmed=False.
 istio-shared-gateway:
-	kubectl apply -f config/istio/shared-gateway.yaml
-	kubectl -n istio-system wait --for=condition=Programmed gateway/shared-gateway --timeout=120s
+	$(MAKE) lab-tls
 
 istio-bookinfo:
 	kubectl create namespace bookinfo --dry-run=client -o yaml | kubectl apply -f -
