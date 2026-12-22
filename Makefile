@@ -627,6 +627,44 @@ localstack-portforward:
 terrapod-apply: check-context
 	kubectl apply -f ./infra/terrapod/terrapod.yaml
 
+# Terrapod's own objects (VCS connection, variable sets, workspaces, roles) from HCL in
+# infra/terrapod/config. Needs `terraform login terrapod.localhost:8443` first: the cloud backend uses
+# that login, and the token is exported as TERRAPOD_TOKEN for the provider, which doesn't read it itself.
+#
+# The terrapod provider comes from a local mirror, not the instance's registry: in the lab the
+# registry's download links point at the in-cluster API (storage base_url, which runner Jobs need),
+# and that name doesn't resolve on your Mac.
+TERRAPOD_HOST := terrapod.localhost:8443
+TERRAPOD_PROVIDER_VERSION := 2.0.1
+TERRAPOD_MIRROR := $(CURDIR)/sensitive/terraform-plugins
+TERRAPOD_CONFIG_ENV = export TF_CLI_CONFIG_FILE="$(TERRAPOD_MIRROR)/terraform.rc" \
+  TERRAPOD_TOKEN="$${TERRAPOD_TOKEN:-$$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.terraform.d/credentials.tfrc.json")))["credentials"]["$(TERRAPOD_HOST)"]["token"])')}"
+
+# Downloads the provider for this machine from the GitHub release, checks it against SHA256SUMS
+# (and the GPG signature when gpg is installed), and writes a CLI config that installs it from there.
+terrapod-provider-mirror:
+	@set -e; v=$(TERRAPOD_PROVIDER_VERSION); \
+	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); \
+	zip=terraform-provider-terrapod_$${v}_$${os}_$${arch}.zip; dest="$(TERRAPOD_MIRROR)/$(TERRAPOD_HOST)/default/terrapod"; \
+	if [ -f "$$dest/$$zip" ]; then echo "mirror: $$zip already present"; else \
+	  base=https://github.com/mattrobinsonsre/terrapod/releases/download/v$$v; tmp=$$(mktemp -d); \
+	  for f in $$zip terraform-provider-terrapod_$${v}_SHA256SUMS terraform-provider-terrapod_$${v}_SHA256SUMS.sig; do \
+	    curl -fsSL -o "$$tmp/$$f" "$$base/$$f"; done; \
+	  (cd "$$tmp" && grep " $$zip$$" terraform-provider-terrapod_$${v}_SHA256SUMS | shasum -a 256 -c -); \
+	  if command -v gpg >/dev/null; then \
+	    gpg -q --no-default-keyring --keyring "$$tmp/kr.gpg" --import infra/terrapod/config/terrapod-provider-signing-key.asc; \
+	    gpg -q --no-default-keyring --keyring "$$tmp/kr.gpg" --verify "$$tmp/terraform-provider-terrapod_$${v}_SHA256SUMS.sig" "$$tmp/terraform-provider-terrapod_$${v}_SHA256SUMS"; \
+	  else echo "WARNING: gpg not installed; checked SHA256 only (brew install gnupg to verify the signature)"; fi; \
+	  mkdir -p "$$dest" && mv "$$tmp/$$zip" "$$dest/" && rm -rf "$$tmp"; echo "mirror: installed $$zip"; fi; \
+	printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = ["%s/default/terrapod"]\n  }\n  direct {\n    exclude = ["%s/default/terrapod"]\n  }\n}\n' \
+	  "$(TERRAPOD_MIRROR)" "$(TERRAPOD_HOST)" "$(TERRAPOD_HOST)" > "$(TERRAPOD_MIRROR)/terraform.rc"
+
+terrapod-config-plan: check-context terrapod-provider-mirror
+	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform plan
+
+terrapod-config: check-context terrapod-provider-mirror
+	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform apply
+
 ollama:
 	kubectl apply -f ./infra/ollama/local-path.yaml
 	kubectl patch storageclass local-path -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
