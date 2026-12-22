@@ -223,3 +223,4 @@ Everything except Bookinfo comes back from Git. That's the point.
 - Deployment lifecycle: Argo Rollouts blue/green and canary (`experiments/argo-rollouts`, `experiments/blue-green`), promotion with Kargo (`experiments/kargo`)
 - Istio: sidecar/ambient mesh on `sample-app`, traffic splitting, mTLS
 - The same app with Flux (`make init-k3d-istio-flux`, `clusters/lab/flux-system/`)
+- Terraform through a TFE-style platform: Terrapod + LocalStack, CLI- and PR-driven runs, Terrapod configured as code. Start at [infra/terrapod/README.md](infra/terrapod/README.md#start-here)

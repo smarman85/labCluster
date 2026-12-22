@@ -1,9 +1,272 @@
 # Terrapod in the lab
 
-Primer for Terrapod (https://github.com/mattrobinsonsre/terrapod), written against **v2.0.1**, the
-version deployed here. Upstream docs live in the repo's `docs/`; the most useful ones are linked at the bottom.
+[Terrapod](https://github.com/mattrobinsonsre/terrapod) **v2.0.1** is a self-hosted Terraform
+Enterprise replacement. This directory deploys it into the lab, wires it to the in-cluster
+LocalStack, and gives you two ways to run Terraform through it: from your terminal (CLI-driven)
+and from pull requests on your fork (VCS-driven).
 
-## What it is, in one paragraph
+The goal is familiarity with the tool and the workflow, set up the way production would be where
+that's cheap: GitOps for the install, Terraform for Terrapod's own configuration, credentials
+injected by the platform rather than written into code. Where production pieces would be heavy to
+run in a lab (SSO, managed databases, cloud storage), the lab uses a simple stand-in;
+[Lab vs production](#lab-vs-production) lists each one.
+
+## Start here
+
+You need the base lab from [ONBOARDING.md](../../ONBOARDING.md) (k3d + Istio + Argo CD, synced from
+**your fork**), plus `terraform` (1.6+), `python3`, `openssl` and the `aws` CLI. `gpg`
+(`brew install gnupg`) is optional; with it, provider downloads are signature-checked too.
+
+| Step | Command | Notes |
+|---|---|---|
+| 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | LocalStack Pro needs a token (free at app.localstack.cloud). |
+| 2. TLS | `make lab-tls` then `make lab-tls-trust` | The `terraform` CLI requires HTTPS. On macOS it only trusts the keychain, so trusting the CA asks for your password. |
+| 3. Terrapod | `make terrapod-up` | Installs Terrapod via Argo CD (from your fork), waits for it, creates a lab API token, and applies `config/` (review the plan, type `yes`). |
+| 4. CLI path | [Try it: CLI-driven](#try-it-cli-driven) | No GitHub needed. |
+| 5. GitHub path (optional) | [Try it: VCS-driven](#try-it-vcs-driven-optional) | Needs a GitHub App on your fork. |
+
+The UI is at https://terrapod.localhost:8443 (`admin` / `terrapod`). LocalStack is at
+http://localstack.localhost:8080.
+
+```mermaid
+flowchart TD
+    A["Base lab: ONBOARDING.md<br/>k3d + Istio + Argo CD, from your fork"] --> B
+    B["sensitive/localstack-auth-token.yaml<br/>make localstack-apply"] --> C
+    C["make lab-tls<br/>make lab-tls-trust (password prompt)"] --> D
+    subgraph up["make terrapod-up"]
+      D["terrapod-apply<br/>Argo CD: datastores + chart"] --> E["terrapod-wait<br/>both apps Healthy"]
+      E --> F["terrapod-token<br/>sensitive/terrapod-token"]
+      F --> G["terrapod-provider-mirror<br/>sensitive/terraform-plugins"]
+      G --> H["terrapod-config<br/>terraform apply in config/"]
+    end
+    H --> I["CLI path<br/>demo/localstack-cli"]
+    H -.->|"optional: GitHub App +<br/>sensitive/terrapod.tfvars,<br/>re-run make terrapod-config"| J["VCS path<br/>demo/basic, demo/localstack"]
+```
+
+### Try it: CLI-driven
+
+Terraform runs from your terminal; the plan and apply execute on a runner Job in the cluster
+(workspace `localstack-cli`, agent mode), which gets the LocalStack endpoint from the `localstack`
+variable set.
+
+```sh
+cd infra/terrapod/demo/localstack-cli
+export TF_CLI_CONFIG_FILE="$(git rev-parse --show-toplevel)/sensitive/terraform-plugins/terraform.rc"
+terraform init
+terraform plan                 # streams from the runner; also visible in the UI
+terraform apply                # confirm in the terminal (or in the UI)
+
+aws --profile localstack sqs list-queues     # profile: see "LocalStack" below
+terraform destroy
+```
+
+`TF_CLI_CONFIG_FILE` is the CLI config `make terrapod-up` writes: it holds the lab token, so
+there's no `terraform login`. If your `terraform` isn't 1.17.3, set `terraform_version` in
+`sensitive/terrapod.tfvars` to match it and re-run `make terrapod-config`.
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant CLI as terraform CLI (your Mac)
+    participant TP as Terrapod API
+    participant Job as runner Job (lab-pool)
+    participant LS as LocalStack
+    You->>CLI: terraform plan
+    CLI->>TP: upload config, queue run (workspace localstack-cli)
+    TP->>Job: listener starts a Job with the variable set's AWS_* env
+    Job->>LS: provider calls (STS, SQS, SSM)
+    Job-->>TP: plan + logs
+    TP-->>CLI: streamed output
+    You->>CLI: terraform apply, yes
+    TP->>Job: apply Job
+    Job->>LS: create queue + parameter
+    Job-->>TP: new state version
+```
+
+### Try it: VCS-driven (optional)
+
+Terrapod polls **your fork** every 15s (the lab has no webhooks; GitHub can't reach it) and runs
+`merge_then_apply`: a PR gets a speculative plan and a commit status, a merge to `main` gets a real
+plan that you confirm in the UI. Two workspaces, each watching only its own directory:
+
+| Workspace | Directory | What it does |
+|---|---|---|
+| `basic-demo` | `infra/terrapod/demo/basic` | `terraform_data` only: no cloud, no credentials |
+| `localstack-vcs` | `infra/terrapod/demo/localstack` | SQS queue + SSM parameter in LocalStack |
+
+Setup, once:
+1. Create a GitHub App at https://github.com/settings/apps/new:
+   - Homepage URL: `https://terrapod.localhost:8443`
+   - Webhook **Active: unchecked**
+   - Repository permissions: Contents **read**, Metadata **read**, Commit statuses **read & write**, Pull requests **read & write**. Nothing else.
+   - Installable only on this account
+2. Generate a private key and save it as `sensitive/github-app.pem` (`chmod 600`).
+3. Install the App on **your labCluster fork only**. The installation ID is the number at the end of `github.com/settings/installations/<id>`.
+4. Copy `config/terraform.tfvars.example` to `sensitive/terrapod.tfvars` and fill in the `github` block.
+5. Run `make terrapod-config`. The plan adds the VCS connection and the two workspaces.
+6. Check what GitHub thinks the App can see: `infra/terrapod/scripts/github_app_check.sh <installation-id>`.
+
+Then: branch, change `greeting` in `infra/terrapod/demo/localstack/main.tf`, and open a PR **into
+your fork's `main`**. PRs into the upstream repo are fork PRs, which Terrapod doesn't plan.
+
+```mermaid
+sequenceDiagram
+    actor Dev as You
+    participant GH as GitHub (your fork)
+    participant TP as Terrapod
+    participant Job as runner Job
+    participant LS as LocalStack
+    Dev->>GH: open PR touching demo/localstack
+    TP->>GH: poll (every 15s)
+    TP->>Job: speculative plan (localstack-vcs)
+    Job->>LS: read only
+    TP->>GH: status terrapod/localstack-vcs
+    Dev->>GH: merge to main
+    TP->>GH: poll
+    TP->>Job: plan on main, run waits in "planned"
+    Dev->>TP: Confirm & apply (UI)
+    TP->>Job: apply
+    Job->>LS: update parameter
+    TP->>GH: status "Apply complete"
+```
+
+Along the way you'll see:
+- A newer merge discards an older plan that hasn't been applied.
+- A plan is refused if state changed after it was made (another apply, a `state push`).
+- Engineers with `engineer-readonly` see everything except `terrapod-config`, and can't start or confirm runs.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph mac["Your Mac"]
+      ui["browser"]
+      cli["terraform / aws CLI"]
+    end
+    subgraph k3d["k3d-lab"]
+      gw["shared-gateway<br/>:8080 HTTP, :8443 HTTPS"]
+      subgraph tpns["ns terrapod"]
+        web["terrapod-web"] --> api["terrapod-api"]
+        api --- pg[("postgres")]
+        api --- rd[("redis")]
+        api --- st[("storage PVC<br/>state, plans, logs")]
+        lis["listener (lab-pool)"] -->|"outbound SSE"| api
+        lis --> job["runner Job"]
+      end
+      subgraph lsns["ns localstack"]
+        ls["localstack :4566"]
+      end
+      argo["Argo CD"] -.->|syncs| tpns
+      argo -.->|syncs| lsns
+    end
+    gh["GitHub: your fork<br/>(GitHub App)"]
+    ui --> gw
+    cli --> gw
+    gw --> web
+    gw --> ls
+    job -->|"AWS_ENDPOINT_URL<br/>(variable set)"| ls
+    api -->|"polls (outbound)"| gh
+```
+
+- **Install (GitOps):** `terrapod.yaml` holds two Argo CD Applications, `terrapod-datastores` and `terrapod` (the OCI chart `oci://ghcr.io/mattrobinsonsre/terrapod` + `values.yaml` + `route/`).
+- **Contents (Terraform):** `config/` manages what lives *inside* Terrapod, with state in Terrapod itself (workspace `terrapod-config`).
+- **Credentials by label:** the `localstack` variable set reaches every workspace labelled `target = localstack`. A new LocalStack workspace only needs the label. Only an admin can add a label that pulls in a set with a sensitive value.
+
+## Lab vs production
+
+| Area | Lab | Production equivalent |
+|---|---|---|
+| Install | Argo CD + OCI chart | Same |
+| Terrapod's configuration | `config/` (Terraform), applied from your Mac | Same HCL, applied from a pipeline or its own Terrapod workspace |
+| Postgres / Redis | Plain in-cluster Deployments (`datastores/`) | Managed services (RDS / Azure Database, ElastiCache / Azure Cache) |
+| Object storage | Filesystem PVC | S3 / Azure Blob, reached through workload identity |
+| TLS | Lab CA (`make lab-tls`) | Real certificate (cert-manager, ACM, ...) |
+| Sign-in | Local `admin` + an API token | OIDC / SAML SSO, IdP groups mapped to roles |
+| GitHub | GitHub App, polling every 15s | GitHub App, webhooks + polling |
+| Runners | One pool, listener next to the API | A separate runner namespace or cluster per account / environment |
+| Cloud credentials | Variable set with LocalStack's dummy keys | IRSA / EKS Pod Identity / Azure WI on the runner ServiceAccount; optionally a read-only plan role and a write apply role |
+| Encryption at rest, backups | Off | On (KMS; backup CronJob + database snapshots) |
+| NetworkPolicies | Off | On |
+
+## What's here
+
+| Path | What it is |
+|---|---|
+| `terrapod.yaml`, `values.yaml`, `datastores/`, `route/` | The deployment (Argo CD) |
+| `config/` | Terraform for Terrapod's contents. **The source of truth.** |
+| `demo/` | `basic/` and `localstack/` (VCS-driven), `localstack-cli/` (CLI-driven) |
+| `scripts/` | stdlib API helpers for poking and verification (reference only; [scripts/README.md](scripts/README.md)) |
+
+What `config/` manages, and what it doesn't:
+
+| Managed in HCL | Not managed (why) |
+|---|---|
+| `localstack-cli` workspace | `lab-pool`: the chart's bootstrap creates it with its join token; `config/` reads it |
+| variable set `localstack`, its 4 env vars, its label rule | `admin` user: bootstrap |
+| role `engineer-readonly` | `terrapod-config`: created by `terraform init` (cloud block) |
+| *with `github` set:* VCS connection, `basic-demo`, `localstack-vcs` | The GitHub App itself (GitHub UI) |
+
+Per-person values live in `sensitive/terrapod.tfvars` (template: `config/terraform.tfvars.example`).
+The repo URL is your fork, from the `origin` remote. Everything secret is in the gitignored
+`sensitive/`: `github-app.pem`, `localstack-auth-token.yaml`, `terrapod-token`, `terrapod.tfvars`,
+`tls/`, `terraform-plugins/`.
+
+### Rebuilding from scratch
+
+A wiped lab loses `terrapod-config`'s state along with everything it describes, so a rebuild is
+`make terrapod-up` again; the token is re-minted automatically. One step stays manual: if
+`sensitive/tls/` was deleted too, run `make lab-tls-trust` again for the new CA.
+
+### Gotchas
+
+- **The terrapod provider comes from a local mirror.** `make terrapod-provider-mirror` downloads it from the GitHub release and checks SHA256SUMS (plus the signature against `config/terrapod-provider-signing-key.asc` when `gpg` is installed). The instance's own registry doesn't work from your Mac in the lab: its download links use the storage `base_url` (`http://terrapod-api:8000`), which runner Jobs need and your Mac can't resolve. `config/.terraform.lock.hcl` pins the hash. Bump `TERRAPOD_PROVIDER_VERSION` in the Makefile with the chart's `targetRevision`.
+- **The provider ignores `terraform login`.** The 2.0.1 code only reads `token` / `TERRAPOD_TOKEN`, whatever its docs say. The make targets export `TERRAPOD_TOKEN` from `sensitive/terrapod-token`.
+- **The VCS connection's `private_key` is write-only and forces replacement**, so `config/vcs.tf` ignores changes to it. Rotate with `terraform apply -replace='terrapod_vcs_connection.github[0]'`.
+- **Sensitive variable values can't be read back.** An import plans one in-place update to rewrite the value.
+- **Adopting hand-made objects:** add `import {}` blocks (workspaces by name; varset vars as `varset_id/var_id`; roles by name; connections and varsets by id), apply, delete them.
+- **A new VCS workspace plans the current head straight away.** If its directory isn't pushed yet, that first run errors harmlessly.
+- **`trigger_prefixes` only adds directories.** A workspace at the repo root plans on every commit, which is why each demo has its own directory.
+- **Commit status links** point at `terrapod.localhost`, so they only open on your machine. On `main` the status is just the small ✓ next to the commit; on a PR it's in the checks box.
+- **Runs stuck in `plan_queued` after the lab was off for a while?** The listener lost its identity: its certificate expired, and its single-use join token is spent. You'll see "Certificate expired" and "Invalid or expired join token" in `kubectl -n terrapod logs deploy/terrapod-listener`. Run `make terrapod-listener-rejoin`: it issues a fresh token, stores it in `terrapod-listener-join` (created by `make`, not the chart, so Argo CD doesn't revert it), resets the identity and restarts the listener. Certificates last 7 days in the lab (`agent_pools.listener_cert_ttl_seconds`) and renew at half that, so this only happens after ~3.5 days off.
+- **Argo CD syncs are slow** (about 3 minutes) because the bootstrap hook re-runs every sync. It's idempotent.
+- **Why the datastores are separate:** the chart's eval Postgres/Redis are Helm `pre-install` hooks without a delete policy. Argo CD would delete and recreate them, PVC included, on every sync, and regenerate the random DB password every render.
+- **Credentials here are fixed and committed** (admin password, join token, Postgres password). Lab only. The GitHub App key is stored unencrypted in the lab Postgres (encryption at rest is off). Runners never get a GitHub credential; the API fetches the code and hands it to them.
+
+## LocalStack
+
+LocalStack runs in `ns localstack` (`infra/localstack/`). Runners reach it at
+`http://localstack.localstack.svc.cluster.local:4566`; your Mac reaches it at
+`http://localstack.localhost:8080`. Neither namespace has a NetworkPolicy. If you turn on the
+chart's `networkPolicies`, allow runner egress to port 4566.
+
+The `localstack` variable set (`config/localstack.tf`), on every workspace labelled `target = localstack`:
+
+| Key | Value |
+|---|---|
+| `AWS_ENDPOINT_URL` | `http://localstack.localstack.svc.cluster.local:4566` |
+| `AWS_REGION` | `us-east-1` |
+| `AWS_ACCESS_KEY_ID` | `test` |
+| `AWS_SECRET_ACCESS_KEY` | `test` (sensitive, so it can't be read back) |
+
+In the UI: **Admin → Variable Sets** (`/admin/variable-sets`), admins only.
+
+An AWS CLI profile for checking from your Mac. In `~/.aws/config`:
+```ini
+[profile localstack]
+region = us-east-1
+endpoint_url = http://localstack.localhost:8080
+```
+And in `~/.aws/credentials`, a `[localstack]` section with `aws_access_key_id = test` and
+`aws_secret_access_key = test`.
+
+Notes:
+- The first plan in a workspace takes about a minute longer while Terrapod's provider cache fetches `hashicorp/aws`. Later runs use the cache.
+- With `test`/`test`, the provider's STS credential check only passes when the endpoint really is LocalStack, so a successful plan already proves the routing.
+- S3 isn't in the demos yet: at this endpoint LocalStack needs path-style addressing. Untested whether an env var is enough or the code needs `s3_use_path_style = true`.
+
+## Terrapod primer
+
+### What it is, in one paragraph
 
 A self-hosted, open-source (MPL-2.0, no paid tier) replacement for Terraform Enterprise / HCP
 Terraform that runs on Kubernetes. It stores remote state, runs plans and applies, hosts a
@@ -13,7 +276,7 @@ drift detection and an audit log. It implements the part of the TFE V2 API that 
 `organization = "default"`. Terraform and OpenTofu come first; Terragrunt, Pulumi and Ansible are
 supported too, shaped into the same flow.
 
-## Mental model for someone who knows TFE / HCP Terraform
+### Mental model for someone who knows TFE / HCP Terraform
 
 | TFE / HCP concept | Terrapod |
 |---|---|
@@ -27,7 +290,7 @@ supported too, shaped into the same flow.
 | `hashicorp/tfe` provider, go-tfe automation | **Not a drop-in.** Only the CLI's slice of the API. Use Terrapod's own API (`/api/v1`) or its own Terraform provider. |
 | Migration | `terrapod-migrate` (dry-run first): workspaces, vars, state, varsets, VCS connections, run triggers, notifications, pools. RBAC is suggested, never applied. |
 
-## Architecture
+### Terrapod's components
 
 ```
 browser / terraform CLI
@@ -54,7 +317,7 @@ Things people ask about:
 - **Providers, engine binaries, images and packages go through a pull-through cache**, with a sealed mode for air-gapped execution.
 - **Cloud credentials:** runners can use workload identity (EKS Pod Identity/IRSA, GKE WIF, Azure WI) instead of static keys, and you can give the plan and apply phases different identities.
 
-## Run lifecycle
+### Run lifecycle
 
 ```
 pending → queued → planning → planned → confirmed → applying → applied
@@ -65,7 +328,7 @@ pending → queued → planning → planned → confirmed → applying → appli
 - Only one apply-capable run per workspace at a time; plan-only (speculative) runs are exempt.
 - **Run tasks** can gate at `pre_plan` / `post_plan` / `pre_apply`. **Run triggers** queue downstream workspaces after an apply. **Drift detection** is scheduled plan-only runs.
 
-## VCS workflows (per workspace)
+### VCS workflows (per workspace)
 
 | Mode | On PR push | Apply | Who authorizes |
 |---|---|---|---|
@@ -75,7 +338,7 @@ pending → queued → planning → planned → confirmed → applying → appli
 A speculative plan still **runs the PR's code** (module sources, providers, `data` sources) with
 the workspace's plan credentials. Fork PR plans are off by default (`allow-fork-pr-plans`).
 
-## RBAC (what we tested here)
+### RBAC (what we tested here)
 
 - **Built-in roles:** `admin` (bypasses everything), `audit` (read everything, including roles, VCS connections and the audit log), `everyone` (implicit; read on workspaces labelled `access: everyone`).
 - **Custom roles** match resources by `allow-labels` / `allow-names` / `allow-all`; deny rules always win. The grant is a set of **capabilities** (`run:plan`, `run:apply`, `var:write`, `state:read`, ...). The levels `read` / `plan` / `write` / `admin` are just presets, so "plan but never apply" is an ordinary role.
@@ -85,203 +348,30 @@ the workspace's plan credentials. Fork PR plans are off by default (`allow-fork-
 - **Quirk:** the create response's `permissions` block still says "can do everything" even though the server refuses; don't trust that block for this case.
 - **VCS connections:** creating and managing them is admin-only. *Naming* one on a workspace (which gives that workspace every repo the credential reaches) needs one of: platform admin, the connection's `owner-email`, a role whose `allow-labels` match the connection's labels, or already owning a workspace on it. `allow-all` does **not** count (checked in the 2.0.1 code). So: keep connections admin-owned and don't aim engineer roles' labels at them.
 
-Lab role: `engineer-readonly` = `workspace-permission: read` + `allow-all: true`. Its effective
-capabilities are the `*:read` set plus `state:read-metadata`, so no raw state download.
-
-## This deployment
-
-| | |
-|---|---|
-| URL | https://terrapod.localhost:8443 (UI and API, through `shared-gateway`; plain http on :8080 also works). TLS from `make lab-tls`; trust the CA once with `make lab-tls-trust` |
-| Admin | `admin` / `terrapod` (local auth) |
-| Users | `admin` only (bootstrap). Check what a role allows with `scripts/rbac_check.py`, which uses a throwaway user. |
-| Seeded | workspace `example-vpc` with one completed plan; agent pool `lab-pool` with one listener |
-| Apply | `make terrapod-apply` (applies both Argo CD Applications) |
-| Upgrade | bump `targetRevision` in `terrapod.yaml` (chart version = release tag without the `v`) |
-
-Layout:
-- `terrapod.yaml` — two Argo CD Applications: `terrapod-datastores` and `terrapod` (the OCI chart `oci://ghcr.io/mattrobinsonsre/terrapod` + `values.yaml` + `route/`).
-- `datastores/` — Postgres and Redis as plain resources.
-- `values.yaml` — based on the chart's `values-eval.yaml`.
-- `route/httproute.yaml` — `terrapod.localhost` → `terrapod-web:3000`.
-- `config/` — **Terraform for what lives inside Terrapod** (VCS connection, variable sets, workspaces, roles). The source of truth; see below.
-- `scripts/` — stdlib Python/bash API helpers for poking and verification (reference only).
-
-## Rebuilding from scratch
-
-The deployment is GitOps (Argo CD); Terrapod's *contents* are Terraform in `config/`, with state in Terrapod
-itself (workspace `terrapod-config`). A wiped lab loses that state along with everything it describes, so a
-rebuild is just "apply again":
-
-```sh
-make terrapod-apply                         # Argo CD: datastores + chart (bootstrap creates admin + lab-pool)
-make lab-tls && make lab-tls-trust          # gateway TLS + trust the lab CA (CA is kept in sensitive/tls)
-terraform login terrapod.localhost:8443     # browser login as admin/terrapod; token -> ~/.terraform.d
-make terrapod-config                        # provider mirror, then init + apply in config/
-```
-
-Prerequisites outside git (all in the gitignored `sensitive/`): `github-app.pem` (the GitHub App key) and
-`localstack-auth-token.yaml` (for LocalStack, see below). The non-secret IDs are in `config/terraform.tfvars`.
-
-What `config/` manages vs. not:
-
-| Managed in HCL | Not managed (and why) |
-|---|---|
-| `terrapod_vcs_connection.github` (`vcs.tf`) | `lab-pool`: the chart's bootstrap creates it with its join token; read with `data "terrapod_agent_pool"` |
-| `github-demo`, `localstack-demo`, `cli-demo` (`workspaces.tf`) | `admin` user, `example-vpc`: bootstrap |
-| variable set `localstack` + its 4 env vars + attachment (`localstack.tf`) | `terrapod-config`: created by `terraform init` (cloud block) |
-| role `engineer-readonly` (`rbac.tf`) | The GitHub App itself (GitHub UI) |
-
-Gotchas:
-- **Provider install comes from a local mirror.** `make terrapod-provider-mirror` fetches the provider from the GitHub release and checks SHA256SUMS (plus the GPG signature if `gpg` is installed, against the committed `config/terrapod-provider-signing-key.asc`). It goes to `sensitive/terraform-plugins`, with a CLI config there that `make` points Terraform at. Why not the instance's own registry: its download links use the storage `base_url` (`http://terrapod-api:8000`), which runner Jobs need and your Mac can't resolve. `.terraform.lock.hcl` is committed and pins the hash.
-- **The provider does not read `terraform login` credentials** (docs say it does; the 2.0.1 code reads only `token` / `TERRAPOD_TOKEN`). The make targets export `TERRAPOD_TOKEN` from `~/.terraform.d/credentials.tfrc.json`.
-- **`private_key` on the VCS connection is write-only and forces replacement**, so `vcs.tf` ignores changes to it. Rotate with `terraform apply -replace=terrapod_vcs_connection.github`.
-- **Sensitive variable values can't be read back.** An import plans one in-place update to rewrite the value; after that it stays in sync.
-- Bump `TERRAPOD_PROVIDER_VERSION` in the Makefile together with the chart's `targetRevision`.
-
-Adopting hand-made objects: add `import {}` blocks (workspaces by name; varset vars as `varset_id/var_id`; varset
-attachments as `varset_id/workspace_id`; roles by name; connections and varsets by id), apply, then delete them.
-That's how the objects created on 2026-12-21 were adopted.
-
-Why the datastores are separate: the chart's built-in eval Postgres and Redis are Helm
-`pre-install` hooks with no delete policy. Argo CD runs those as PreSync hooks on **every** sync
-and by default deletes and recreates them, which would wipe the database on every commit to this
-repo. It would also regenerate the random DB password on every render.
-
-Lab caveats:
-- Every sync re-runs the bootstrap and migrations hooks. Both are idempotent, but bootstrap takes about 3 minutes, so syncs are slow.
-- Credentials are fixed and committed (lab only).
-- TLS is a lab CA (`sensitive/tls/`, gitignored). The terraform/tofu CLI on macOS only trusts the keychain, which is why `make lab-tls-trust` exists. Runner pods talk to the API in-cluster (`terrapod-api:8000`), so they don't need this cert.
-
-### CLI-driven workflow
-
-```hcl
-terraform {
-  cloud {
-    hostname     = "terrapod.localhost:8443"
-    organization = "default"
-    workspaces { name = "cli-demo" }
-  }
-}
-```
-Run `terraform login terrapod.localhost:8443`, then `terraform init` and `terraform plan`. The workspace's execution mode decides where the plan runs: `agent` runs it on `lab-pool`, `local` runs it on your machine with Terrapod storing state.
-
-Gotchas (found while testing):
-- A workspace created by `terraform init` starts in **`local`** execution mode with no pool. To run in the cluster, set execution mode `agent` and pool `lab-pool` (in the UI, or `PATCH /api/tfe/v2/workspaces/{id}` with `{"execution-mode": "agent", "agent-pool-id": "apool-..."}`).
-- The lab's default engine is **OpenTofu** (`execution-backend: tofu`), but the version comes from your CLI. Terraform 1.17.3 → "tofu 1.17.3" → the binary download fails. Set the workspace's `execution-backend` to `terraform` (or use the `tofu` CLI).
-- Verified 2026-12-21: `terraform init` and `plan` from macOS against `cli-demo`, running on a runner Job in `lab-pool` (the Checkov scan ran and passed).
-
-## VCS-driven setup (GitHub)
-
-Terrapod polls GitHub every 60s over outbound HTTPS, so the lab needs no inbound access or webhooks.
-The App credentials live on a Terrapod **VCS connection**. Workspaces point at a repo through that connection.
-
-**Outside setup (GitHub, once):**
-1. Create a GitHub App at https://github.com/settings/apps/new:
-   - Homepage URL: `https://terrapod.localhost:8443`
-   - Webhook **Active: unchecked**
-   - Repository permissions: Contents **read**, Metadata **read**, Commit statuses **read & write**, Pull requests **read & write** (nothing else, for `merge_then_apply`)
-   - Installable only on this account
-2. Generate a private key and save it as `sensitive/github-app.pem` (gitignored, `chmod 600`). Keep the App ID in `sensitive/gh-terrapod.yaml`.
-3. Install the App on **only the repos Terrapod should see**. The installation ID is the number in `github.com/settings/installations/<id>`.
-
-**Inside Terrapod (admin)** — now `config/vcs.tf` + `config/workspaces.tf`; the API calls are kept for reference:
-1. `POST /api/v1/vcs-connections` with `provider: github`, `github-app-id`, `github-installation-id`, `github-account-login`, `github-account-type: User`, `private-key` (the PEM contents). Leave `owner-email` and `labels` empty so only admins can attach workspaces to it.
-2. `POST /api/tfe/v2/organizations/default/workspaces` with `execution-mode: agent`, `execution-backend: terraform`, `auto-apply-mode: never`, `vcs-workflow: merge_then_apply`, `vcs-connection-id`, `vcs-repo-url`, `vcs-branch`, `working-directory`.
-3. `PATCH /api/tfe/v2/workspaces/{id}` with `agent-pool-id` and `terraform-version`. The create call doesn't take these.
-
-Within about 60s the poller queues a plan for the branch head.
-
-| Lab value | |
-|---|---|
-| App ID / installation ID | `6335156` / `195831829` (`smarman85`) |
-| VCS connection | `github-smarman85` (`vcs-01a29ae7-ae50-758c-8049-c23c4831c0dd`) |
-| Agent pool | `lab-pool` (`apool-01a299f3-b145-73ab-8cfb-74d181c265fb`) |
-| Demo repo | `smarman85/terrapod-lab-demo` (clone at `../terrapod-lab-demo`) |
-| Workspaces | `github-demo` (repo root), `localstack-demo` (`localstack/`) |
-
-How it behaves:
-- A PR gets a speculative plan plus a commit status named **`terrapod/<workspace>`**. GitHub shows it in the PR's checks box; on `main` it's only the small ✓ next to the commit.
-- A merge to `main` gets a real plan, which you confirm in the UI.
-- Status links point at `terrapod.localhost`, so they only open on your machine.
-- A workspace with `working-directory: ""` watches the whole repo, so it also plans (no changes) on commits to subdirectories. Set `trigger-prefixes` to narrow it.
-- Creating a workspace queues a plan of the *current* head straight away. If its directory isn't pushed yet, that first run errors harmlessly.
-
-Credentials: the App key is the only secret. It sits in the lab Postgres **unencrypted** (encryption at rest is off here). Runners never get a GitHub credential; the API fetches the code and hands it to them. To revoke, delete the key in the App settings or uninstall the App.
-
-## LocalStack as an AWS target
-
-The Terraform stays ordinary AWS code (an empty `provider "aws" {}`). A Terrapod **variable set** supplies the endpoint and dummy credentials as environment variables. The same code would run against real AWS on a pool with an IAM role and no variable set.
-
-```
-localstack/main.tf ──► workspace localstack-demo ◄── variable set "localstack" (AWS_* env)
-                              │
-                       runner Job (lab-pool) ──► localstack.localstack.svc.cluster.local:4566
-```
-
-**Outside setup:**
-1. LocalStack Pro exits at startup without a license. Put your token in `sensitive/localstack-auth-token.yaml` (copy `infra/localstack/auth-token-secret.example.yaml`), then run `make localstack-apply`.
-2. Check it: `curl -s http://localstack.localhost:8080/_localstack/health`.
-3. Optionally, add an AWS CLI profile for checking resources from your Mac. In `~/.aws/config`:
-   ```ini
-   [profile localstack]
-   region = us-east-1
-   endpoint_url = http://localstack.localhost:8080
-   ```
-   And in `~/.aws/credentials`, `[localstack]` with `aws_access_key_id = test` and `aws_secret_access_key = test`.
-
-There's no NetworkPolicy in `terrapod` or `localstack`, so runners can reach the service directly. If you turn on the chart's `networkPolicies`, runner egress to port 4566 must be allowed.
-
-**Inside Terrapod (admin)** — now `config/localstack.tf`; the API calls are kept for reference:
-1. `POST /api/tfe/v2/organizations/default/varsets` creates `localstack` (not global, not priority).
-2. `POST /api/tfe/v2/varsets/{id}/relationships/vars` adds four `category: env` variables:
-
-   | Key | Value |
-   |---|---|
-   | `AWS_ENDPOINT_URL` | `http://localstack.localstack.svc.cluster.local:4566` |
-   | `AWS_REGION` | `us-east-1` |
-   | `AWS_ACCESS_KEY_ID` | `test` |
-   | `AWS_SECRET_ACCESS_KEY` | `test` (marked sensitive, so it can't be read back) |
-
-3. Create the workspace as in the VCS section, with `working-directory: localstack`.
-4. `POST /api/tfe/v2/varsets/{id}/relationships/workspaces` with `[{"type": "workspaces", "id": "<ws id>"}]` attaches the set to that workspace only.
-
-In the UI, variable sets are under **Admin → Variable Sets** (`/admin/variable-sets`), visible to admins only. A workspace only lists the sets attached to it.
-
-| Lab value | |
-|---|---|
-| Variable set | `localstack` (`varset-01a29b07-57a0-7c8d-aa0b-93030c63cce0`) |
-| Workspace | `localstack-demo` (`ws-01a29b0d-5008-7eb4-a691-2d910422d51e`) |
-| Resources | SQS `terrapod-demo`, SSM `/terrapod-demo/greeting` (account `000000000000`) |
-
-Check the result: `aws sqs list-queues --profile localstack` and `aws ssm get-parameter --name /terrapod-demo/greeting --profile localstack`.
-
-Notes:
-- The first plan takes about a minute longer while Terrapod's provider cache fetches `hashicorp/aws` (v6.75.0 at the time). Later runs use the cache.
-- With `test`/`test` the provider's STS credential check only passes when the endpoint really is LocalStack, so a successful plan already proves the routing.
-- S3 isn't wired up yet. At this endpoint LocalStack needs path-style addressing; untested whether an env var is enough or the code needs `s3_use_path_style = true`.
-- Verified 2026-12-21: push → plan → confirm → apply; the queue and parameter showed up in LocalStack.
+Lab role (`config/rbac.tf`): `engineer-readonly` = `workspace-permission: read` + `allow-all: true` +
+`deny_names: [terrapod-config]`. Its effective capabilities are the `*:read` set plus
+`state:read-metadata`, so no raw state download. Check it any time with `python3 scripts/rbac_check.py`.
 
 ## Poking at it
 
 ```sh
-# discovery document (what terraform reads)
-curl -s https://terrapod.localhost:8443/.well-known/terraform.json
-
-# pods / hook jobs
-kubectl -n terrapod get pods,jobs
+curl -s https://terrapod.localhost:8443/.well-known/terraform.json   # what terraform discovers
+kubectl -n terrapod get pods,jobs                                     # API, web, listener, runner Jobs
 kubectl -n argocd get applications terrapod terrapod-datastores
+python3 infra/terrapod/scripts/watch_runs.py localstack-cli           # follow a workspace's runs
+python3 infra/terrapod/scripts/rbac_check.py                          # what engineer-readonly allows
 ```
 
 API basics:
-- **Native API:** `/api/v1/...` (roles, role-assignments, users, workspaces, agent-pools, ...).
-- **CLI surface:** `/api/tfe/v2/...` (`organizations/default/workspaces`, `runs`, `vars`, ...).
-- **Programmatic login:** `POST /api/v1/auth/local/authorize` (email, password, S256 PKCE challenge) returns a code. `POST /api/v1/auth/token` (form: `grant_type=authorization_code`, `code`, `code_verifier`) returns a `session_token`. Send it as `Authorization: Bearer <token>`.
-- **Long-lived tokens:** `POST /api/v1/users/{user_id}/authentication-tokens`.
+- **Native API:** `/api/v1/...` (roles, role-assignments, users, workspaces, agent-pools, vcs-connections, ...).
+- **CLI surface:** `/api/tfe/v2/...` (`organizations/default/workspaces`, `runs`, `vars`, `varsets`, ...).
+- **Programmatic login:** `POST /api/v1/auth/local/authorize` (email, password, S256 PKCE challenge) returns a code. `POST /api/v1/auth/token` (form: `grant_type=authorization_code`, `code`, `code_verifier`) returns a `session_token`. Send it as `Authorization: Bearer <token>`. `scripts/tp.py` does this.
+- **Long-lived tokens:** `POST /api/v1/users/{user_id}/authentication-tokens` (`scripts/mint_token.py`).
+- **Workspace create** doesn't take a pool or a version; set `agent-pool-id` and `engine-version` with a follow-up `PATCH /api/tfe/v2/workspaces/{id}`. The provider handles this for you.
 
 ## Quick answers
 
-- **Does it work with OpenTofu?** Yes; engine and version are chosen per workspace (lab default engine is `tofu`).
+- **Does it work with OpenTofu?** Yes; engine and version are chosen per workspace (the lab's default engine is `tofu`; the demo workspaces set `terraform`).
 - **Plan but not apply?** Yes, give a role `run:plan` without `run:apply`.
 - **Read-only engineers?** Yes, a read role. They can still create (empty) workspaces; see RBAC above.
 - **Teams or projects?** No; use labels.

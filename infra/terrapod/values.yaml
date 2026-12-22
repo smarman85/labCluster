@@ -35,6 +35,12 @@ api:
     # Platform admins and the audit role are unaffected.
     rbac:
       owner_grants_admin: false
+    # Listener certificates last 7 days (default 1h) and renew at half that, so the lab can sleep
+    # (laptop, Docker stopped) for up to ~3.5 days and the runner comes back on its own. With 1h, a
+    # 30-minute pause expired the cert, and the spent single-use join token left lab-pool with no
+    # runner until `make terrapod-listener-rejoin`. Production: keep the 1h default.
+    agent_pools:
+      listener_cert_ttl_seconds: 604800
     auth:
       local_enabled: true
       bound_token_idle_days: 0   # don't expire CLI tokens for lack of a browser login
@@ -42,7 +48,12 @@ api:
       backend: filesystem
       filesystem:
         # Runner Jobs fetch presigned URLs from this; must be the in-cluster API service.
+        # (Side effect: your Mac can't download from the instance's registry; see README.)
         base_url: "http://terrapod-api:8000"
+    # Poll GitHub faster than the 60s default: the lab has no webhooks (GitHub can't reach it).
+    # ~4 calls/min per VCS workspace, well inside a GitHub App's 5000/h.
+    vcs:
+      poll_interval_seconds: 15
   ephemeralStorage:
     enabled: false
 
@@ -54,9 +65,13 @@ ingress:
   enabled: false
 
 # Server-side plan/apply on runner Jobs, joined to the pool the bootstrap job seeds.
+# The join token comes from a Secret `make terrapod-apply` creates (not the chart), so rotating it
+# with `make terrapod-listener-rejoin` isn't reverted by Argo CD. Its first value matches
+# bootstrap.poolToken below; the token is single-use, after that the listener's identity lives in
+# terrapod-listener-credentials.
 listener:
   enabled: true
-  joinToken: "lab-join-token-not-for-real-use"
+  existingSecret: terrapod-listener-join
 
 # Seeds the local admin and the agent pool. PreSync under Argo CD (runs every sync; idempotent),
 # so the pool exists before the listener starts.
@@ -67,4 +82,5 @@ bootstrap:
   adminPassword: terrapod
   poolName: lab-pool
   poolToken: "lab-join-token-not-for-real-use"
-  sampleWorkspace: true
+  # No seeded example-vpc workspace: config/ creates the demo workspaces.
+  sampleWorkspace: false

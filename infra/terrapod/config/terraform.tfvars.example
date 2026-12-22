@@ -1,0 +1,16 @@
+# Copy to sensitive/terrapod.tfvars (gitignored) and fill in. `make terrapod-config` passes that
+# file plus repo_url (your fork, from the origin remote).
+#
+# Optional: the GitHub path. Leave `github` out (or null) to run only the CLI-driven demo.
+# IDs: App ID is on the App's settings page; installation ID is the number in
+# github.com/settings/installations/<id>. Save the App's private key as sensitive/github-app.pem.
+#
+# github = {
+#   app_id          = 1234567
+#   installation_id = 12345678
+#   account_login   = "your-github-user"
+# }
+
+# Optional overrides:
+# repo_branch       = "main"
+# terraform_version = "1.17.3"

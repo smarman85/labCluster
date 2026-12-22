@@ -9,6 +9,7 @@ source of truth.
 | `tp.py` | Import-able helper: local login (PKCE) + JSON:API requests over the lab CA. Env: `TERRAPOD_URL`, `TERRAPOD_CA`, `TERRAPOD_EMAIL`, `TERRAPOD_PASSWORD`. |
 | `mint_token.py [hours]` | Prints an API token for `TERRAPOD_TOKEN` / a CLI config. |
 | `watch_runs.py <ws> [timeout] [--message-contains SHA]` | Follows a workspace's latest run until it settles. |
+| `new_join_token.py [pool] [max-uses]` | Issues a fresh agent-pool join token, printed without a newline. Used by `make terrapod-listener-rejoin`. |
 | `rbac_check.py [role]` | Acts as a throwaway user holding only `role`, shows what's allowed (200) and refused (403), and cleans up. |
 | `github_app_check.sh [installation-id]` | Asks GitHub which installations/repos the Terrapod App can see (uses `sensitive/github-app.pem`). |
 

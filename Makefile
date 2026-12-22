@@ -612,36 +612,85 @@ csi-driver-aws:
 
 LOCALSTACK_TOKEN_FILE ?= sensitive/localstack-auth-token.yaml
 
+# Committed Applications point at the upstream repo; apply them pointed at YOUR fork instead
+# (GIT_REPO_URL, from the origin remote; see onboarding.mk). Upstream itself is unaffected.
+UPSTREAM_REPO_URL := https://github.com/smarman85/labCluster
+TO_FORK = sed 's|$(UPSTREAM_REPO_URL)|$(GIT_REPO_URL)|g'
+
 # The token Secret goes in first (from the gitignored sensitive/ dir), then the Application.
 localstack-apply: check-context
 	@[ -f $(LOCALSTACK_TOKEN_FILE) ] || { echo "ERROR: $(LOCALSTACK_TOKEN_FILE) not found; copy infra/localstack/auth-token-secret.example.yaml there and add your token"; exit 1; }
 	kubectl create namespace localstack --dry-run=client -o yaml | kubectl apply -f -
 	kubectl apply -f $(LOCALSTACK_TOKEN_FILE)
-	kubectl apply -f ./infra/localstack/localstack.yaml
+	$(TO_FORK) ./infra/localstack/localstack.yaml | kubectl apply -f -
 
 localstack-portforward:
 	kubectl -n localstack port-forward svc/localstack 4566:4566 &
 
-# Both Applications (datastores + chart). The chart's migrations PreSync hook retries until Postgres is up.
-# UI/API: http://terrapod.localhost:8080 (admin / terrapod).
-terrapod-apply: check-context
-	kubectl apply -f ./infra/terrapod/terrapod.yaml
-
-# Terrapod's own objects (VCS connection, variable sets, workspaces, roles) from HCL in
-# infra/terrapod/config. Needs `terraform login terrapod.localhost:8443` first: the cloud backend uses
-# that login, and the token is exported as TERRAPOD_TOKEN for the provider, which doesn't read it itself.
-#
-# The terrapod provider comes from a local mirror, not the instance's registry: in the lab the
-# registry's download links point at the in-cluster API (storage base_url, which runner Jobs need),
-# and that name doesn't resolve on your Mac.
+#### TERRAPOD (infra/terrapod/README.md) ####
 TERRAPOD_HOST := terrapod.localhost:8443
 TERRAPOD_PROVIDER_VERSION := 2.0.1
 TERRAPOD_MIRROR := $(CURDIR)/sensitive/terraform-plugins
-TERRAPOD_CONFIG_ENV = export TF_CLI_CONFIG_FILE="$(TERRAPOD_MIRROR)/terraform.rc" \
-  TERRAPOD_TOKEN="$${TERRAPOD_TOKEN:-$$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.terraform.d/credentials.tfrc.json")))["credentials"]["$(TERRAPOD_HOST)"]["token"])')}"
+TERRAPOD_TOKEN_FILE := $(CURDIR)/sensitive/terrapod-token
+TERRAPOD_TFVARS := $(CURDIR)/sensitive/terrapod.tfvars
+TF_APPLY_FLAGS ?=
 
-# Downloads the provider for this machine from the GitHub release, checks it against SHA256SUMS
-# (and the GPG signature when gpg is installed), and writes a CLI config that installs it from there.
+# Both Applications (datastores + chart), pointed at your fork. The chart's migrations PreSync hook
+# retries until Postgres is up. UI/API: https://terrapod.localhost:8443 (admin / terrapod).
+# The listener's join-token Secret is created here, once, rather than by the chart: rotating it
+# (terrapod-listener-rejoin) must not be undone by Argo CD. Its first value is bootstrap.poolToken
+# from values.yaml (the lab's committed, single-use join token).
+TERRAPOD_JOIN_SECRET := terrapod-listener-join
+TERRAPOD_BOOTSTRAP_JOIN_TOKEN := lab-join-token-not-for-real-use
+
+terrapod-apply: check-context
+	kubectl create namespace terrapod --dry-run=client -o yaml | kubectl apply -f -
+	@kubectl -n terrapod get secret $(TERRAPOD_JOIN_SECRET) >/dev/null 2>&1 || \
+	  kubectl -n terrapod create secret generic $(TERRAPOD_JOIN_SECRET) --from-literal=join_token=$(TERRAPOD_BOOTSTRAP_JOIN_TOKEN)
+	$(TO_FORK) ./infra/terrapod/terrapod.yaml | kubectl apply -f -
+	@echo "Argo CD syncs Terrapod from $(GIT_REPO_URL)"
+
+# Recover a listener that can't renew or re-join ("Certificate expired", "Invalid or expired join
+# token" in its logs; runs stuck queued): issue a fresh join token, store it, drop the stale
+# identity, restart, and wait for the join.
+terrapod-listener-rejoin: check-context
+	@set -e; tok=$$(cd infra/terrapod/scripts && python3 new_join_token.py lab-pool 2); \
+	kubectl -n terrapod create secret generic $(TERRAPOD_JOIN_SECRET) --from-literal=join_token="$$tok" \
+	  --dry-run=client -o yaml | kubectl apply -f - >/dev/null; echo "join token: replaced"
+	kubectl -n terrapod delete secret terrapod-listener-credentials --ignore-not-found
+	kubectl -n terrapod rollout restart deploy/terrapod-listener
+	kubectl -n terrapod rollout status deploy/terrapod-listener --timeout=180s
+	@kubectl -n terrapod logs deploy/terrapod-listener --since=5m | grep -q '"Joined' && echo "listener: joined lab-pool" || \
+	  { echo "listener: no join yet; check: kubectl -n terrapod logs deploy/terrapod-listener"; exit 1; }
+
+# First install takes several minutes (image pulls, then the bootstrap hook).
+terrapod-wait: check-context
+	kubectl -n argocd wait --for=jsonpath='{.status.health.status}'=Healthy \
+	  application/terrapod-datastores application/terrapod --timeout=20m
+
+# The whole Terrapod side, from an empty lab to a configured Terrapod. Trusting the CA stays a
+# separate, one-time step (macOS asks for your password): make lab-tls-trust.
+terrapod-up: check-context
+	$(MAKE) terrapod-apply
+	$(MAKE) terrapod-wait
+	@kubectl -n istio-system get secret lab-gateway-tls >/dev/null 2>&1 || $(MAKE) lab-tls
+	@security find-certificate -c "labCluster local CA" $$HOME/Library/Keychains/login.keychain-db >/dev/null 2>&1 || \
+	  { echo "ERROR: lab CA not trusted yet; run: make lab-tls-trust (then re-run make terrapod-up)"; exit 1; }
+	$(MAKE) terrapod-config
+
+# A lab API token for admin (30 days), kept in sensitive/terrapod-token: used by the provider
+# (TERRAPOD_TOKEN), the cloud backend and the CLI demo, so no `terraform login` is needed.
+# Re-mints when the file is missing or the token no longer works (e.g. after a lab rebuild).
+terrapod-token: check-context
+	@code=$$( [ -s "$(TERRAPOD_TOKEN_FILE)" ] && curl -s -o /dev/null -w '%{http_code}' --cacert sensitive/tls/lab-ca.pem \
+	  -H "Authorization: Bearer $$(cat "$(TERRAPOD_TOKEN_FILE)")" https://$(TERRAPOD_HOST)/api/tfe/v2/account/details || echo none); \
+	if [ "$$code" = "200" ]; then echo "token: sensitive/terrapod-token still valid"; else \
+	  (umask 077; cd infra/terrapod/scripts && python3 mint_token.py 720 > "$(TERRAPOD_TOKEN_FILE)") && echo "token: minted sensitive/terrapod-token (30 days)"; fi
+
+# Downloads the terrapod provider for this machine from the GitHub release and checks it against
+# SHA256SUMS (and the GPG signature when gpg is installed). Why not the instance's own registry: in
+# the lab its download links use the storage base_url (http://terrapod-api:8000), which runner Jobs
+# need and your Mac can't resolve.
 terrapod-provider-mirror:
 	@set -e; v=$(TERRAPOD_PROVIDER_VERSION); \
 	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); \
@@ -655,15 +704,27 @@ terrapod-provider-mirror:
 	    gpg -q --no-default-keyring --keyring "$$tmp/kr.gpg" --import infra/terrapod/config/terrapod-provider-signing-key.asc; \
 	    gpg -q --no-default-keyring --keyring "$$tmp/kr.gpg" --verify "$$tmp/terraform-provider-terrapod_$${v}_SHA256SUMS.sig" "$$tmp/terraform-provider-terrapod_$${v}_SHA256SUMS"; \
 	  else echo "WARNING: gpg not installed; checked SHA256 only (brew install gnupg to verify the signature)"; fi; \
-	  mkdir -p "$$dest" && mv "$$tmp/$$zip" "$$dest/" && rm -rf "$$tmp"; echo "mirror: installed $$zip"; fi; \
-	printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = ["%s/default/terrapod"]\n  }\n  direct {\n    exclude = ["%s/default/terrapod"]\n  }\n}\n' \
-	  "$(TERRAPOD_MIRROR)" "$(TERRAPOD_HOST)" "$(TERRAPOD_HOST)" > "$(TERRAPOD_MIRROR)/terraform.rc"
+	  mkdir -p "$$dest" && mv "$$tmp/$$zip" "$$dest/" && rm -rf "$$tmp"; echo "mirror: installed $$zip"; fi
 
-terrapod-config-plan: check-context terrapod-provider-mirror
-	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform plan
+# The Terraform CLI config everything Terrapod-related uses (gitignored): install the terrapod
+# provider from the mirror, everything else from the public registry, and authenticate to Terrapod
+# with the lab token. For your own shell: export TF_CLI_CONFIG_FILE=$(TERRAPOD_MIRROR)/terraform.rc
+terrapod-cli-config: terrapod-provider-mirror terrapod-token
+	@(umask 077; printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = ["%s/default/terrapod"]\n  }\n  direct {\n    exclude = ["%s/default/terrapod"]\n  }\n}\n\ncredentials "%s" {\n  token = "%s"\n}\n' \
+	  "$(TERRAPOD_MIRROR)" "$(TERRAPOD_HOST)" "$(TERRAPOD_HOST)" "$(TERRAPOD_HOST)" "$$(cat "$(TERRAPOD_TOKEN_FILE)")" > "$(TERRAPOD_MIRROR)/terraform.rc")
+	@echo "cli config: export TF_CLI_CONFIG_FILE=$(TERRAPOD_MIRROR)/terraform.rc"
 
-terrapod-config: check-context terrapod-provider-mirror
-	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform apply
+# Terrapod's own objects (VCS connection, variable sets, workspaces, roles) from infra/terrapod/config.
+# Per-person values come from sensitive/terrapod.tfvars (template: config/terraform.tfvars.example);
+# the repo URL is your fork. TF_APPLY_FLAGS=-auto-approve to skip the prompt.
+TERRAPOD_CONFIG_ENV = export TF_CLI_CONFIG_FILE="$(TERRAPOD_MIRROR)/terraform.rc" TERRAPOD_TOKEN="$$(cat "$(TERRAPOD_TOKEN_FILE)")"
+TERRAPOD_CONFIG_VARS = -var 'repo_url=$(GIT_REPO_URL)' $(if $(wildcard $(TERRAPOD_TFVARS)),-var-file=$(TERRAPOD_TFVARS))
+
+terrapod-config-plan: check-context terrapod-cli-config
+	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform plan $(TERRAPOD_CONFIG_VARS)
+
+terrapod-config: check-context terrapod-cli-config
+	cd infra/terrapod/config && $(TERRAPOD_CONFIG_ENV) && terraform init -input=false && terraform apply $(TERRAPOD_CONFIG_VARS) $(TF_APPLY_FLAGS)
 
 ollama:
 	kubectl apply -f ./infra/ollama/local-path.yaml

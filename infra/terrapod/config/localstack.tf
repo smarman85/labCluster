@@ -1,10 +1,15 @@
-# Points the AWS provider at the in-cluster LocalStack. Attach to a workspace and its (unchanged)
-# AWS code talks to LocalStack instead of AWS.
+# Points the AWS provider at the in-cluster LocalStack. Reaches every workspace labelled
+# target=localstack (assignment rule, re-evaluated on every run), so a new LocalStack workspace
+# only needs the label. Because the set holds a sensitive value, only a platform admin can add a
+# label that pulls it in.
 resource "terrapod_variable_set" "localstack" {
   name        = "localstack"
   description = "Point the AWS provider at the in-cluster LocalStack"
-  global      = false
   priority    = false
+
+  assignment_rule {
+    labels = local.localstack
+  }
 }
 
 locals {
@@ -24,9 +29,4 @@ resource "terrapod_variable_set_variable" "localstack" {
   value     = each.value.value
   category  = "env"
   sensitive = each.value.sensitive
-}
-
-resource "terrapod_variable_set_workspace" "localstack_demo" {
-  varset_id    = terrapod_variable_set.localstack.id
-  workspace_id = terrapod_workspace.localstack_demo.id
 }
