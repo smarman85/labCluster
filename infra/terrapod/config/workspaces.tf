@@ -34,8 +34,8 @@ resource "terrapod_workspace" "vcs" {
   execution_backend = "terraform"
   engine_version    = var.terraform_version
   # auto_apply_mode   = "never" # always wait for manual apply
-  auto_apply_mode = "create" # only create new resources automatically, approval for change/destroy
-  # auto_apply_mode   = "create_update" # waits for approval if anything is destroyed 
+  # auto_apply_mode = "create" # only create new resources automatically, approval for change/destroy
+  auto_apply_mode = "create_update" # waits for approval if anything is destroyed
   # auto_apply_mode   = "always" # never wait for approval
   agent_pool_id = data.terrapod_agent_pool.lab.id
   labels        = each.value.labels
