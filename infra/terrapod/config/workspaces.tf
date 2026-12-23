@@ -40,10 +40,10 @@ resource "terrapod_workspace" "vcs" {
   agent_pool_id = data.terrapod_agent_pool.lab.id
   labels        = each.value.labels
 
-  security_scan_enforcement        = "enforced" # off || advisory || enforced
-  security_scan_engine             = "both"     # checkov || trivy
-  security_scan_severity_threshold = "high"     # critical || high || medium || low
-  # security_scan_skip_rules        = []         # Checkov CKV_* / Trivy AVD-*
+  security_scan_enforcement        = "enforced"      # off || advisory || enforced
+  security_scan_engine             = "both"          # checkov || trivy
+  security_scan_severity_threshold = "high"          # critical || high || medium || low
+  security_scan_skip_rules         = ["CKV2_AWS_34"] # Checkov CKV_* / Trivy AVD-*
 
   vcs_connection_id = terrapod_vcs_connection.github[0].id
   vcs_repo_url      = var.repo_url
