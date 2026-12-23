@@ -20,7 +20,7 @@ provider "aws" {}
 
 variable "greeting" {
   type    = string
-  default = "hello from my vcs dmo 2"
+  default = "hello from my vcs demo scan merges"
 }
 
 resource "aws_sqs_queue" "demo" {
@@ -28,8 +28,9 @@ resource "aws_sqs_queue" "demo" {
 }
 
 resource "aws_ssm_parameter" "greeting" {
-  name  = "/terrapod-vcs-demo/greeting"
-  type  = "String"
+  name = "/terrapod-vcs-demo/greeting"
+  # type  = "String"
+  type  = "SecureString"
   value = var.greeting
 }
 
