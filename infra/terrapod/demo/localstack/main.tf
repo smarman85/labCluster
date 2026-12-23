@@ -16,11 +16,18 @@ terraform {
   }
 }
 
-provider "aws" {}
+provider "aws" {
+  default_tags {
+    tags = {
+      env   = "localstack"
+      owner = "nobody"
+    }
+  }
+}
 
 variable "greeting" {
   type    = string
-  default = "hello from my vcs demo scan merges"
+  default = "hello from my vcs demo poilicy"
 }
 
 resource "aws_sqs_queue" "demo" {
