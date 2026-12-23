@@ -20,7 +20,7 @@ provider "aws" {}
 
 variable "greeting" {
   type    = string
-  default = "hello from my vcs dmo 2"
+  default = "hello from my vcs demo scan"
 }
 
 resource "aws_sqs_queue" "demo" {
