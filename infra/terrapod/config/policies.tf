@@ -2,6 +2,7 @@ resource "terrapod_policy_set" "standards" {
   name              = "standards"
   enforcement_level = "mandatory"
   allow_names       = ["localstack-vcs"]
+  vcs_connection_id = "" # provider 2.0.1 bug: must be "" for inline sets, not unset
 }
 
 resource "terrapod_policy" "required_tags" {
