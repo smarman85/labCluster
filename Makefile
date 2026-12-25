@@ -627,6 +627,10 @@ localstack-apply: check-context
 localstack-portforward:
 	kubectl -n localstack port-forward svc/localstack 4566:4566 &
 
+floci-start:
+	kubectl -n argocd apply -f ./clusters/lab/argocd/floci.yaml
+
+
 #### TERRAPOD (infra/terrapod/README.md) ####
 TERRAPOD_HOST := terrapod.localhost:8443
 TERRAPOD_PROVIDER_VERSION := 2.0.1

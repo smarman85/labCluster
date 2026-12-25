@@ -1,0 +1,24 @@
+# Managed by the root Application (bootstrap/argocd/root-app.yaml).
+# Floci, a local AWS emulator: http://floci.localhost:8080
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: floci
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/smarman85/labCluster
+    targetRevision: main
+    path: infra/floci   # top-level YAML only; demo/ is Terraform
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: floci
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

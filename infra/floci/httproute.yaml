@@ -1,0 +1,20 @@
+# Exposes Floci at http://floci.localhost:8080 through the shared Istio gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: floci
+  namespace: floci
+spec:
+  parentRefs:
+    - name: shared-gateway
+      namespace: istio-system
+  hostnames:
+    - floci.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: floci
+          port: 4566

@@ -1,0 +1,49 @@
+# Floci: local AWS emulator (https://github.com/floci-io/floci). Synced by clusters/lab/argocd/floci.yaml.
+# There's no Docker socket in the cluster, so container-backed services (Lambda, RDS, ECS, ...) and
+# the web console don't work here. S3, SQS, SNS, DynamoDB, IAM, KMS, SSM etc. run in-process.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floci
+  namespace: floci
+  labels:
+    app.kubernetes.io/name: floci
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # state is in memory: never run two copies side by side
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: floci
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: floci
+    spec:
+      automountServiceAccountToken: false
+      # A Service named "floci" would inject FLOCI_PORT=tcp://..., which collides with Floci's own
+      # FLOCI_* settings.
+      enableServiceLinks: false
+      containers:
+        - name: floci
+          image: floci/floci:2.7.0
+          env:
+            - name: FLOCI_STORAGE_MODE
+              value: memory   # a pod restart wipes every emulated resource
+            - name: FLOCI_BASE_URL
+              value: http://floci.localhost:8080   # used in returned URLs, e.g. SQS queue URLs
+            - name: FLOCI_SERVICES_UI_ENABLED
+              value: "false"   # the console needs Docker
+          ports:
+            - name: aws
+              containerPort: 4566
+          readinessProbe:
+            httpGet:
+              path: /_localstack/health
+              port: aws
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
