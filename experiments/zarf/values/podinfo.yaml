@@ -1,0 +1,12 @@
+replicaCount: 2
+ui:
+  message: "Deployed by Zarf from the in-cluster registry"
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+image:
+  repository: ghcr.io/stefanprodan/podinfo
+  tag: 7.1.0@sha256:74e709ee61beea900601e7ac55e3c5fc3e864ba11b853c4264aa4cbb6087429e

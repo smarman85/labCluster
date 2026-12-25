@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run zarf against one kube context only. Zarf follows the current context, so
+# hand it a temporary kubeconfig that contains nothing but the lab.
+set -euo pipefail
+context="${KUBE_CONTEXT:-k3d-lab}"
+case "$context" in
+  k3d-*) ;;
+  *) echo "refusing: '$context' is not a k3d context" >&2; exit 1 ;;
+esac
+umask 077
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+kubectl config view --context "$context" --minify --flatten > "$tmp/config"
+KUBECONFIG="$tmp/config" zarf "$@"

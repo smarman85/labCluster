@@ -1,0 +1,24 @@
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: podinfo-demo
+  description: Podinfo, packaged for an airgapped cluster
+  version: 0.1.0
+
+components:
+  - name: podinfo
+    charts:
+      - name: podinfo
+        oci:
+          url: oci://ghcr.io/stefanprodan/charts/podinfo
+          ref:
+            tag: 7.1.0
+        namespace: zarf-demo
+        releaseName: podinfo
+        valuesFiles:
+          - path: values/podinfo.yaml
+    # Everything the chart runs must be listed here; `make images` shows what it needs.
+    # Keep the digest in step with image.tag in values/podinfo.yaml.
+    images:
+      - name: ghcr.io/stefanprodan/podinfo:7.1.0@sha256:74e709ee61beea900601e7ac55e3c5fc3e864ba11b853c4264aa4cbb6087429e
+        source: registry
