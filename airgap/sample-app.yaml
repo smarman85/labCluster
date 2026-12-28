@@ -1,0 +1,34 @@
+# Argo CD's repo-server is a pod, so it reaches Zot by Service name. Nodes pull images through
+# the NodePort (127.0.0.1:30500) instead.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-sample-app
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+stringData:
+  type: oci
+  url: oci://zot.zot.svc.cluster.local:5000/manifests/sample-app
+  insecureOCIForceHttp: "true"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sample-app
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: oci://zot.zot.svc.cluster.local:5000/manifests/sample-app
+    targetRevision: 1.0.0
+    path: .
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sample-app-rendered
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
