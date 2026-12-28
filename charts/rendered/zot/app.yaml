@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: zot
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/smarman85/labCluster
+    targetRevision: main
+    path: charts/rendered/zot
+    directory:
+      include: manifest.yaml   # app.yaml is in the same directory; don't let the app manage itself
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: zot
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        zarf.dev/agent: ignore   # otherwise Zarf's webhook rewrites the image to its own registry
+  revisionHistoryLimit: 2
