@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: sample-app
+  name: sample-app-rendered
   namespace: argocd
 spec:
   project: default
@@ -13,7 +13,7 @@ spec:
       include: manifest.yaml   # app.yaml is in the same directory; don't let the app manage itself
   destination:
     server: https://kubernetes.default.svc
-    namespace: sample-app
+    namespace: sample-app-rendered
   syncPolicy:
     automated:
       prune: true

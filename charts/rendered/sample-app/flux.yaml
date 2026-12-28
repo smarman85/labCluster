@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sample-app-rendered
+  labels:
+    zarf.dev/agent: ignore   # otherwise Zarf's webhook rewrites the image to its own registry
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: sample-app-rendered
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system   # created by the FluxInstance
+  path: ./charts/rendered/sample-app
+  prune: true
+  wait: true
+  timeout: 5m
