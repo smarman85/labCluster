@@ -26,8 +26,10 @@ cp infra/gateway-api/1-7-0/experimental-install.yaml "$OUT/manifests/gateway-api
 
 # sample-app 1.0.0 has no HTTPRoute; 1.1.0 does.
 mkdir "$OUT/sample-app/1.0.0" "$OUT/sample-app/1.1.0"
+# k3d-lab pulls podinfo from its Harbor; the airgapped cluster pulls it from Zot.
+sed "s#image: localhost:8080/library/podinfo:#image: $REGISTRY/stefanprodan/podinfo:#" "$APP" > "$OUT/sample-app/1.1.0/manifest.yaml"
+APP=$OUT/sample-app/1.1.0/manifest.yaml
 yq 'select(.kind != "HTTPRoute")' "$APP" > "$OUT/sample-app/1.0.0/manifest.yaml"
-cp "$APP" "$OUT/sample-app/1.1.0/manifest.yaml"
 for version in 1.0.0 1.1.0; do
   COPYFILE_DISABLE=1 tar -czf "$OUT/manifests/sample-app-$version.tgz" -C "$OUT/sample-app/$version" manifest.yaml
 done

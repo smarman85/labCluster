@@ -22,6 +22,11 @@ fi
 
 if ! kubectl get secret harbor-token -n harbor >/dev/null 2>&1; then
   openssl req -x509 -newkey rsa:4096 -nodes -sha256 -days 3650 -subj "/CN=harbor-token" \
-    -keyout "$tmp/tls.key" -out "$tmp/tls.crt" 2>/dev/null
+    -keyout "$tmp/pkcs8.key" -out "$tmp/tls.crt" 2>/dev/null
+  # Harbor only reads PKCS#1 ("BEGIN RSA PRIVATE KEY"). OpenSSL 3 needs -traditional for that;
+  # LibreSSL writes it by default and doesn't have the flag.
+  openssl rsa -in "$tmp/pkcs8.key" -out "$tmp/tls.key" -traditional 2>/dev/null ||
+    openssl rsa -in "$tmp/pkcs8.key" -out "$tmp/tls.key" 2>/dev/null
+  grep -q 'BEGIN RSA PRIVATE KEY' "$tmp/tls.key" || { echo "ERROR: couldn't write a PKCS#1 key" >&2; exit 1; }
   kubectl create secret tls harbor-token -n harbor --key="$tmp/tls.key" --cert="$tmp/tls.crt"
 fi
