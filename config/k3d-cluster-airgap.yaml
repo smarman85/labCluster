@@ -1,0 +1,38 @@
+# Used by airgap/up.sh (`make airgap-up`), which first creates the network without internet access.
+# Don't pass this to k3d directly: k3d would create a normal network with internet access.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: lab-airgap
+servers: 1
+agents: 0
+image: rancher/k3s:v1.34.1-k3s1 # its system images are listed in airgap/bundle.sh; keep them in step
+network: lab-airgap
+kubeAPI:
+  host: "127.0.0.1"
+  hostPort: "6446"
+ports:
+  - port: 127.0.0.1:30500:30500 # Zot NodePort
+    nodeFilters:
+      - server:0:direct
+  - port: 127.0.0.1:9080:80 # Istio gateway (ISTIO=1)
+    nodeFilters:
+      - server:0:direct
+volumes:
+  # k3s imports image archives from this directory at startup
+  - volume: ${PWD}/airgap/bundle/node-images.tar:/var/lib/rancher/k3s/agent/images/node-images.tar:ro
+    nodeFilters:
+      - server:0
+options:
+  k3d:
+    wait: true
+    timeout: 180s
+    disableLoadbalancer: true
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik,metrics-server
+        nodeFilters:
+          - server:0
+  kubeconfig:
+    updateDefaultKubeconfig: false
+    switchCurrentContext: false

@@ -1,0 +1,36 @@
+# Harbor sends clients to externalURL to log in, so it must work for both the Mac and the nodes:
+#   Mac:   localhost:8080 is the k3d load balancer -> Istio gateway -> Harbor (route/httproute.yaml)
+#   nodes: localhost:8080 is this LoadBalancer Service, which k3s opens on every node
+# containerd also allows plain HTTP to localhost, so the nodes need no registry config.
+externalURL: http://localhost:8080
+expose:
+  type: loadBalancer
+  tls:
+    enabled: false
+  loadBalancer:
+    ports:
+      httpPort: 8080
+
+# From infra/harbor/secrets.sh. Without these the chart makes new random values on every render, and
+# Argo CD would keep re-syncing and restarting Harbor.
+existingSecretAdminPassword: harbor-secrets
+existingSecretSecretKey: harbor-secrets
+core:
+  existingSecret: harbor-secrets
+  existingXsrfSecret: harbor-secrets
+  secretName: harbor-token
+jobservice:
+  existingSecret: harbor-secrets
+registry:
+  existingSecret: harbor-secrets
+  credentials:
+    existingSecret: harbor-secrets
+
+# The volumes are ReadWriteOnce: stop the old pod before starting the new one.
+updateStrategy:
+  type: Recreate
+
+persistence:
+  persistentVolumeClaim:
+    registry:
+      size: 10Gi

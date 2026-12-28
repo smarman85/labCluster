@@ -1072,5 +1072,28 @@ init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio is
 init-k3d-istio-argocd: init-k3d-istio bootstrap-argo-core istio-argocd
 init-k3d-istio-flux: init-k3d-istio flux-up-istio
 
+#### HARBOR ####
+harbor-apply: check-context
+	kubectl create namespace harbor --dry-run=client -o yaml | kubectl apply -f -
+	kubectl label namespace harbor zarf.dev/agent=ignore --overwrite
+	./infra/harbor/secrets.sh
+	$(TO_FORK) ./infra/harbor/harbor.yaml | kubectl apply -f -
+	@echo "Argo CD syncs Harbor from $(GIT_REPO_URL). UI: http://harbor.localhost:8080"
+
+harbor-password: check-context
+	@kubectl get secret harbor-secrets -n harbor -o jsonpath='{.data.HARBOR_ADMIN_PASSWORD}' | base64 -d; echo
+
+#### AIRGAP TEST ####
+# A second cluster with no internet access, built only from airgap/bundle/. Runs alongside k3d-lab.
+airgap-bundle:
+	./airgap/bundle.sh
+
+# `make airgap-up ISTIO=1` adds Istio: UIs on http://<argocd|zot|sample-app>.localhost:9080
+airgap-up:
+	./airgap/up.sh
+
+airgap-down:
+	./airgap/down.sh
+
 # Onboarding path for new team members (see ONBOARDING.md)
 include onboarding.mk

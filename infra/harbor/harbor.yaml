@@ -1,0 +1,38 @@
+# Harbor registry, from its published Helm chart. Apply with `make harbor-apply`, which creates the
+# Secrets first.
+#   UI:                      http://harbor.localhost:8080 (admin; password: `make harbor-password`)
+#   push, and image refs:    localhost:8080/<project>/<image>
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: harbor
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://helm.goharbor.io
+      chart: harbor
+      targetRevision: 1.20.0 # Harbor 2.16.0
+      helm:
+        releaseName: harbor
+        valueFiles:
+          - $values/infra/harbor/values.yaml
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/smarman85/labCluster
+      targetRevision: main
+      path: infra/harbor/route
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: harbor
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        zarf.dev/agent: ignore   # otherwise Zarf's webhook rewrites the images to its own registry
+  revisionHistoryLimit: 2
