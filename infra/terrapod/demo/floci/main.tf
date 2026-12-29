@@ -31,7 +31,8 @@ variable "greeting" {
 }
 
 resource "aws_sqs_queue" "demo" {
-  name = "terrapod-floci-vcs-demo"
+  name                    = "terrapod-floci-vcs-demo"
+  sqs_managed_sse_enabled = true
 }
 
 resource "aws_ssm_parameter" "greeting" {
