@@ -53,7 +53,6 @@ receivers:
               selectors:
                 - role: pod
                   field: spec.nodeName=${env:NODE_NAME}
-                  label: app.kubernetes.io/part-of=argocd
           relabel_configs:
             - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_number]
               action: keep
@@ -83,7 +82,7 @@ receivers:
               action: keep
               regex: .+
 
-  filelog/pods:
+  file_log/pods:
     include: [/var/log/pods/*/*/*.log]
     # Its own logs would feed back into itself.
     exclude: [/var/log/pods/observability_otel-*/*/*.log]
@@ -154,6 +153,6 @@ service:
       processors: [memory_limiter, k8s_attributes, batch]
       exporters: [otlp_grpc/tail]
     logs/files:
-      receivers: [filelog/pods]
+      receivers: [file_log/pods]
       processors: [memory_limiter, k8s_attributes, batch]
       exporters: [otlp_grpc/tail]
