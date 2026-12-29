@@ -1,0 +1,93 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+  k8s_objects:
+    auth_type: serviceAccount
+    storage: file_storage
+    objects:
+      - name: events
+        group: events.k8s.io
+        mode: watch
+        exclude_watch_type: [DELETED]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+  # Decides per whole trace. The lab keeps everything; lower `baseline` to see sampling work.
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 5000
+    policies:
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 1000
+      - name: baseline
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 100
+  resource/cluster:
+    attributes:
+      - key: k8s.cluster.name
+        value: k3d-lab
+        action: upsert
+  batch:
+    send_batch_size: 2048
+    timeout: 10s
+
+exporters:
+  clickhouse: &clickhouse
+    endpoint: tcp://clickhouse.observability.svc.cluster.local:9000
+    database: otel
+    username: otel_writer
+    password: ${env:CLICKHOUSE_PASSWORD}
+    create_schema: true
+    ttl: 72h
+    timeout: 10s
+    # On disk, and retried until ClickHouse answers, so a ClickHouse restart loses nothing.
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      sizer: bytes
+      queue_size: 268435456
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # Kubernetes events get their own table.
+  clickhouse/events:
+    <<: *clickhouse
+    logs_table_name: otel_k8s_events
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  file_storage:
+    directory: /var/lib/otelcol
+
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, resource/cluster, batch]
+      exporters: [clickhouse]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/cluster, batch]
+      exporters: [clickhouse]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/cluster, batch]
+      exporters: [clickhouse]
+    logs/events:
+      receivers: [k8s_objects]
+      processors: [memory_limiter, resource/cluster, batch]
+      exporters: [clickhouse/events]

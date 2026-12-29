@@ -1,0 +1,12 @@
+# Traces every request through the gateway. Needs the "otel" provider from `make observability-istio`;
+# without it, Istio ignores this.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: otel-tracing
+  namespace: istio-system
+spec:
+  tracing:
+    - providers:
+        - name: otel
+      randomSamplingPercentage: 100

@@ -1,0 +1,123 @@
+# The one place that samples traces and writes to ClickHouse. It also watches Kubernetes events.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-tail
+  namespace: observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-tail
+rules:
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-tail
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-tail
+subjects:
+  - kind: ServiceAccount
+    name: otel-tail
+    namespace: observability
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-tail
+  namespace: observability
+spec:
+  selector:
+    app.kubernetes.io/name: otel-tail
+  ports:
+    - name: grpc-otlp
+      port: 4317
+      targetPort: 4317
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: otel-tail
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: otel-tail
+spec:
+  serviceName: otel-tail
+  replicas: 1   # more than one needs trace-ID routing in the agents and one event watcher
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-tail
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-tail
+    spec:
+      serviceAccountName: otel-tail
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-tail
+          image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.163.2
+          args: ["--config=/conf/config.yaml"]
+          env:
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: observability-passwords
+                  key: otel-writer
+            - name: GOMEMLIMIT
+              value: 400MiB
+          ports:
+            - containerPort: 4317
+            - name: health
+              containerPort: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 200Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+            - name: queue
+              mountPath: /var/lib/otelcol
+      volumes:
+        - name: config
+          configMap:
+            name: otel-tail-config
+  volumeClaimTemplates:
+    - metadata:
+        name: queue
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

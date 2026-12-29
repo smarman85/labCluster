@@ -1,0 +1,8 @@
+# Extra istiod values (`make observability-istio`): lets manifests/otel/istio-telemetry.yaml send
+# traces to the collectors.
+meshConfig:
+  extensionProviders:
+    - name: otel
+      opentelemetry:
+        service: otel-agent.observability.svc.cluster.local
+        port: 4317

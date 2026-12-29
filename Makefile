@@ -1061,6 +1061,29 @@ init-k3d-istio: build-k3d-no-traefik create-namespaces create-namespace-istio is
 init-k3d-istio-argocd: init-k3d-istio bootstrap-argo-core istio-argocd
 init-k3d-istio-flux: init-k3d-istio flux-up-istio
 
+#### OBSERVABILITY (infra/observability/README.md) ####
+# Same manifests either way: pick observability-argocd or observability-flux, not both.
+observability-secrets: check-context
+	kubectl apply -f ./infra/observability/manifests/namespace.yaml
+	./infra/observability/secrets.sh
+
+observability-argocd: observability-secrets
+	@if kubectl -n flux-system get kustomization observability >/dev/null 2>&1; then echo "ERROR: Flux already manages this"; exit 1; fi
+	$(TO_FORK) ./infra/observability/argocd.yaml | kubectl apply -f -
+
+observability-flux: observability-secrets
+	@if kubectl -n argocd get application observability >/dev/null 2>&1; then echo "ERROR: Argo CD already manages this"; exit 1; fi
+	kubectl apply -f ./infra/observability/flux.yaml
+
+# Optional: request traces from the Istio gateway. Upgrades istiod in place, same version.
+ISTIO_VERSION ?= 1.32.2
+observability-istio: check-context
+	helm upgrade istiod istio/istiod -n istio-system --version $(ISTIO_VERSION) --reuse-values \
+	  -f ./infra/observability/istio-values.yaml --wait
+
+observability-password: check-context
+	@kubectl get secret observability-passwords -n observability -o jsonpath='{.data.grafana-admin}' | base64 -d; echo
+
 #### HARBOR ####
 harbor-apply: check-context
 	kubectl create namespace harbor --dry-run=client -o yaml | kubectl apply -f -

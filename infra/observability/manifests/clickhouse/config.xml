@@ -1,0 +1,19 @@
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+    <logger>
+        <level>warning</level>
+        <console>true</console>
+        <log remove="1"/>
+        <errorlog remove="1"/>
+    </logger>
+    <!-- Small caches for a lab; the pod's memory limit caps the rest. -->
+    <mark_cache_size>134217728</mark_cache_size>
+    <!-- ClickHouse's own logs, which can outgrow the data in a small install. -->
+    <trace_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <text_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <query_thread_log remove="1"/>
+    <query_metric_log remove="1"/>
+</clickhouse>

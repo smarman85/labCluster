@@ -1,0 +1,16 @@
+# Flux version. Apply with `make observability-flux`. Use this or argocd.yaml, not both.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: observability
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system   # created by the FluxInstance
+  path: ./infra/observability/manifests
+  prune: true
+  wait: true
+  timeout: 10m

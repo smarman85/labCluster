@@ -1,0 +1,40 @@
+<clickhouse>
+    <profiles>
+        <grafana_readonly>
+            <readonly>1</readonly>
+            <!-- Grafana's plugin sets a timeout on each query; allow only that. -->
+            <constraints>
+                <max_execution_time>
+                    <changeable_in_readonly/>
+                </max_execution_time>
+            </constraints>
+        </grafana_readonly>
+    </profiles>
+    <users>
+        <!-- Has no password, so only from inside the pod. -->
+        <default>
+            <networks replace="replace">
+                <ip>::1</ip>
+                <ip>127.0.0.1</ip>
+            </networks>
+        </default>
+        <otel_writer>
+            <password from_env="OTEL_WRITER_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SHOW TABLES, SHOW COLUMNS, SELECT, INSERT, CREATE DATABASE, CREATE TABLE, CREATE VIEW ON otel.*</query>
+            </grants>
+        </otel_writer>
+        <grafana_reader>
+            <password from_env="GRAFANA_READER_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>grafana_readonly</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SHOW, SELECT ON otel.*</query>
+            </grants>
+        </grafana_reader>
+    </users>
+</clickhouse>

@@ -1,0 +1,159 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # In this file $$ is a literal $.
+  prometheus/pods:
+    config:
+      scrape_configs:
+        # Pods on this node with prometheus.io/* annotations (the Istio gateway, istiod, Terrapod, Flux).
+        - job_name: kubernetes-pods
+          scrape_interval: 1m
+          kubernetes_sd_configs:
+            - role: pod
+              selectors:
+                - role: pod
+                  field: spec.nodeName=${env:NODE_NAME}
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+              action: keep
+              regex: "true"
+            - source_labels: [__meta_kubernetes_pod_phase]
+              action: keep
+              regex: Running
+            - source_labels: [__meta_kubernetes_pod_container_init]
+              action: drop
+              regex: "true"
+            - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+              action: replace
+              regex: (.+)
+              target_label: __metrics_path__
+            - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+              action: replace
+              regex: (.+);(\d+)
+              replacement: $$1:$$2
+              target_label: __address__
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              action: drop
+              regex: envoy_.*
+        # Argo CD, whose pods have no annotations.
+        - job_name: argocd
+          scrape_interval: 1m
+          kubernetes_sd_configs:
+            - role: pod
+              selectors:
+                - role: pod
+                  field: spec.nodeName=${env:NODE_NAME}
+                  label: app.kubernetes.io/part-of=argocd
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_number]
+              action: keep
+              regex: argocd-application-controller;8082|argocd-server;8083|argocd-repo-server;8084
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+        # Container CPU, memory, disk and network, from this node's kubelet.
+        - job_name: kubernetes-cadvisor
+          scrape_interval: 1m
+          scheme: https
+          metrics_path: /metrics/cadvisor
+          authorization:
+            credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          tls_config:
+            ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          static_configs:
+            - targets: ["${env:HOST_IP}:10250"]
+              labels:
+                node: ${env:NODE_NAME}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              action: keep
+              regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|fs_usage_bytes|network_(receive|transmit)_bytes_total)
+            - source_labels: [namespace]
+              action: keep
+              regex: .+
+
+  filelog/pods:
+    include: [/var/log/pods/*/*/*.log]
+    # Its own logs would feed back into itself.
+    exclude: [/var/log/pods/observability_otel-*/*/*.log]
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    operators:
+      - type: container
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  # Adds pod, deployment and namespace names. No node filter: a gateway proxy can send its spans to
+  # any agent.
+  k8s_attributes:
+    auth_type: serviceAccount
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.pod.uid
+        - k8s.deployment.name
+        - k8s.node.name
+    pod_association:
+      - sources:
+          - from: resource_attribute
+            name: k8s.pod.uid
+      - sources:
+          - from: resource_attribute
+            name: k8s.pod.ip
+      - sources:
+          - from: connection
+  batch:
+    timeout: 5s
+
+exporters:
+  otlp_grpc/tail:
+    endpoint: otel-tail.observability.svc.cluster.local:4317
+    tls:
+      insecure: true
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  # Read positions of the log files, so a restart doesn't resend them.
+  file_storage:
+    directory: /var/lib/otelcol
+
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8s_attributes, batch]
+      exporters: [otlp_grpc/tail]
+    metrics/apps:
+      receivers: [otlp]
+      processors: [memory_limiter, k8s_attributes, batch]
+      exporters: [otlp_grpc/tail]
+    metrics/scraped:
+      receivers: [prometheus/pods]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/tail]
+    logs/apps:
+      receivers: [otlp]
+      processors: [memory_limiter, k8s_attributes, batch]
+      exporters: [otlp_grpc/tail]
+    logs/files:
+      receivers: [filelog/pods]
+      processors: [memory_limiter, k8s_attributes, batch]
+      exporters: [otlp_grpc/tail]

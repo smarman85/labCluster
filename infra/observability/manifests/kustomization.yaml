@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - clickhouse/clickhouse.yaml
+  - otel/agent.yaml
+  - otel/tail.yaml
+  - otel/istio-telemetry.yaml
+  - grafana/grafana.yaml
+# Generated names carry a hash of the content, so a config change restarts the pods that use it.
+configMapGenerator:
+  - name: clickhouse-config
+    namespace: observability
+    files: [clickhouse/config.xml]
+  - name: clickhouse-users
+    namespace: observability
+    files: [clickhouse/users.xml]
+  - name: otel-agent-config
+    namespace: observability
+    files: [config.yaml=otel/agent-config.yaml]
+  - name: otel-tail-config
+    namespace: observability
+    files: [config.yaml=otel/tail-config.yaml]
+  - name: grafana-datasources
+    namespace: observability
+    files: [grafana/datasources.yaml]
