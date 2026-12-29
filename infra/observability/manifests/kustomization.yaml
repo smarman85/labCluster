@@ -24,3 +24,6 @@ configMapGenerator:
   - name: grafana-datasources
     namespace: observability
     files: [grafana/datasources.yaml]
+  - name: grafana-dashboards
+    namespace: observability
+    files: [grafana/dashboards.yaml, grafana/dashboards/lab-overview.json]

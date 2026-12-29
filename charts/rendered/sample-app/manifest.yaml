@@ -42,6 +42,10 @@ spec:
           # image: ghcr.io/stefanprodan/podinfo:6.7.1          # outside registry
           image: 127.0.0.1:30500/stefanprodan/podinfo:6.7.1  # zot
           # image: localhost:8080/library/podinfo:6.7.1        # harbor
+          command: ["./podinfo", "--otel-service-name=sample-app"]
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT   # harmless if there's no collector
+              value: http://otel-agent.observability:4317
           ports:
             - name: http
               containerPort: 9898

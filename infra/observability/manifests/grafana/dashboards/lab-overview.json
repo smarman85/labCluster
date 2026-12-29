@@ -1,0 +1,743 @@
+{
+  "uid": "lab-overview",
+  "title": "Lab overview",
+  "tags": [
+    "lab"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Requests",
+      "description": "Requests through the gateway, from Istio's counters. Grafana's own are left out.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT sum(inc) AS requests FROM (\n  SELECT TimeUnix, Attributes['destination_service_name'] AS app, Attributes['response_code'] AS code,\n    Value - lagInFrame(Value, 1, Value) OVER (PARTITION BY Attributes ORDER BY TimeUnix ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS diff,\n    if(diff < 0, Value, diff) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'istio_requests_total' AND $__timeFilter(TimeUnix) AND app NOT IN ('unknown', 'grafana')\n)",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Server errors",
+      "description": "Responses with a 5xx status.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT sumIf(inc, code LIKE '5%') AS errors FROM (\n  SELECT TimeUnix, Attributes['destination_service_name'] AS app, Attributes['response_code'] AS code,\n    Value - lagInFrame(Value, 1, Value) OVER (PARTITION BY Attributes ORDER BY TimeUnix ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS diff,\n    if(diff < 0, Value, diff) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'istio_requests_total' AND $__timeFilter(TimeUnix) AND app NOT IN ('unknown', 'grafana')\n)",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "#dc3c3d",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Argo CD apps needing attention",
+      "description": "Apps that aren't both Synced and Healthy right now.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT countIf(sync != 'Synced' OR health != 'Healthy') AS apps FROM (\n  SELECT Attributes['name'] AS app, argMax(Attributes['sync_status'], TimeUnix) AS sync, argMax(Attributes['health_status'], TimeUnix) AS health\n  FROM otel.otel_metrics_gauge WHERE MetricName = 'argocd_app_info' AND TimeUnix > now() - INTERVAL 5 MINUTE GROUP BY app\n)",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "#dc3c3d",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Warning events",
+      "description": "Kubernetes events of type Warning. Repeats of one event count once.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT uniq(JSONExtractString(Body, 'object', 'metadata', 'uid')) AS warnings\nFROM otel.otel_k8s_events\nWHERE $__timeFilter(Timestamp) AND JSONExtractString(Body, 'object', 'type') = 'Warning'",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "#dc3c3d",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Requests per minute, by app",
+      "description": "From Istio's counters, so it stays right even if trace sampling is turned down.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 14,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, app, sum(inc) / ($__interval_s / 60) AS value FROM (\n  SELECT TimeUnix, Attributes['destination_service_name'] AS app, Attributes['response_code'] AS code,\n    Value - lagInFrame(Value, 1, Value) OVER (PARTITION BY Attributes ORDER BY TimeUnix ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS diff,\n    if(diff < 0, Value, diff) AS inc\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'istio_requests_total' AND $__timeFilter(TimeUnix) AND app NOT IN ('unknown', 'grafana')\n)\nGROUP BY time, app ORDER BY time",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.app}",
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#9c9c9c"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": 180000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bsample-app\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bterrapod-web\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bargocd-server\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bzot\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bfloci\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/\\bharbor\\b/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#0aac23"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "1m"
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "How each app is doing",
+      "description": "From traces at the gateway. Argo CD's UI holds connections open for live updates, so its times look long.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT domain(SpanAttributes['http.url']) AS App, count() AS Requests, countIf(toUInt16OrZero(SpanAttributes['http.status_code']) >= 500) AS Errors,\n  round(quantile(0.5)(Duration) / 1e6, 1) AS \"Median ms\", round(quantile(0.95)(Duration) / 1e6, 1) AS \"p95 ms\"\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp) AND App != '' AND App != 'grafana.localhost'\nGROUP BY App ORDER BY Requests DESC",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Memory by namespace",
+      "description": "In use now.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT ns, sum(v) AS bytes FROM (\n  SELECT Attributes['namespace'] AS ns, Attributes, argMax(Value, TimeUnix) AS v FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'container_memory_working_set_bytes' AND Attributes['name'] != '' AND TimeUnix > now() - INTERVAL 3 MINUTE GROUP BY ns, Attributes\n)\nGROUP BY ns ORDER BY bytes DESC",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true,
+          "limit": 12
+        },
+        "namePlacement": "left",
+        "sizing": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "CPU by namespace",
+      "description": "Average cores over the last 10 minutes.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 12,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT ns, sum(rate) AS cores FROM (\n  SELECT Attributes['namespace'] AS ns, Attributes, (max(Value) - min(Value)) / greatest(dateDiff('second', min(TimeUnix), max(TimeUnix)), 1) AS rate FROM otel.otel_metrics_sum\n  WHERE MetricName = 'container_cpu_usage_seconds_total' AND Attributes['name'] != '' AND TimeUnix > now() - INTERVAL 10 MINUTE GROUP BY ns, Attributes\n)\nGROUP BY ns ORDER BY cores DESC",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true,
+          "limit": 12
+        },
+        "namePlacement": "left",
+        "sizing": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Log lines by namespace",
+      "description": "In the selected time range.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT ResourceAttributes['k8s.namespace.name'] AS ns, count() AS lines\nFROM otel.otel_logs WHERE $__timeFilter(Timestamp) GROUP BY ns ORDER BY lines DESC",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true,
+          "limit": 12
+        },
+        "namePlacement": "left",
+        "sizing": "auto"
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Slowest requests",
+      "description": "Select a trace ID to see every step of that request.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 14,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT Timestamp AS Time, SpanAttributes['http.url'] AS URL, SpanAttributes['http.status_code'] AS Status, round(Duration / 1e6, 1) AS ms, TraceId AS Trace\nFROM otel.otel_traces\nWHERE $__timeFilter(Timestamp) AND URL != '' AND domain(URL) NOT IN ('grafana.localhost', 'argocd.localhost')\nORDER BY Duration DESC LIMIT 20",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show every step",
+                    "targetBlank": true,
+                    "url": "",
+                    "internal": {
+                      "datasourceUid": "clickhouse",
+                      "datasourceName": "ClickHouse",
+                      "query": {
+                        "refId": "A",
+                        "datasource": {
+                          "type": "grafana-clickhouse-datasource",
+                          "uid": "clickhouse"
+                        },
+                        "editorType": "sql",
+                        "queryType": "table",
+                        "format": 1,
+                        "rawSql": "SELECT Timestamp, ServiceName, SpanName, round(Duration / 1e6, 2) AS ms, SpanId, ParentSpanId, SpanAttributes FROM otel.otel_traces WHERE TraceId = '${__value.raw}' ORDER BY Timestamp"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "URL"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 340
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Recent warning events",
+      "description": "Kubernetes warnings, newest first.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 20,
+        "w": 10,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT max(Timestamp) AS Time, JSONExtractString(Body, 'object', 'regarding', 'namespace') AS Namespace, JSONExtractString(Body, 'object', 'regarding', 'name') AS Object,\n  JSONExtractString(Body, 'object', 'reason') AS Reason, any(JSONExtractString(Body, 'object', 'note')) AS Message\nFROM otel.otel_k8s_events\nWHERE $__timeFilter(Timestamp) AND JSONExtractString(Body, 'object', 'type') = 'Warning'\nGROUP BY Namespace, Object, Reason ORDER BY Time DESC LIMIT 20",
+          "pluginVersion": "4.25.0"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    }
+  ]
+}
