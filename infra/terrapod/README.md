@@ -2,7 +2,7 @@
 
 [Terrapod](https://github.com/mattrobinsonsre/terrapod) **v2.0.1** is a self-hosted Terraform
 Enterprise replacement. This directory deploys it into the lab, wires it to the in-cluster
-LocalStack, and gives you two ways to run Terraform through it: from your terminal (CLI-driven)
+AWS emulator (Floci), and gives you two ways to run Terraform through it: from your terminal (CLI-driven)
 and from pull requests on your fork (VCS-driven).
 
 The goal is familiarity with the tool and the workflow, set up the way production would be where
@@ -19,20 +19,19 @@ You need the base lab from [ONBOARDING.md](../../ONBOARDING.md) (k3d + Istio + A
 
 | Step | Command | Notes |
 |---|---|---|
-| 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | The LocalStack image needs an auth token (from your account at app.localstack.cloud; check which plan your team uses). |
-| 1b. Floci (alternative) | `make floci-start` | Another AWS emulator. No token needed, so you can use it instead of LocalStack, or run both. See [Floci instead of LocalStack](#floci-instead-of-localstack). |
+| 1. Floci | `make floci-start` | Local AWS emulator ([floci-io/floci](https://github.com/floci-io/floci)). No account or token needed. |
 | 2. TLS | `make lab-tls-trust` | The base install already created a lab CA and the gateway's HTTPS certificate (`make lab-tls`, in `sensitive/tls/`). The `terraform` CLI requires HTTPS and on macOS only trusts the keychain, so trusting the CA asks for your password. A new CA (e.g. `sensitive/tls/` deleted) needs trusting again. |
 | 3. Terrapod | `make terrapod-up` | Installs Terrapod via Argo CD (from your fork), waits for it, creates a lab API token, and applies `config/` (review the plan, type `yes`). |
 | 4. CLI path | [Try it: CLI-driven](#try-it-cli-driven) | No GitHub needed. |
 | 5. GitHub path (optional) | [Try it: VCS-driven](#try-it-vcs-driven-optional) | Needs a GitHub App on your fork. |
 
-The UI is at https://terrapod.localhost:8443 (`admin` / `terrapod`). LocalStack is at
-http://localstack.localhost:8080.
+The UI is at https://terrapod.localhost:8443 (`admin` / `terrapod`). Floci is at
+http://floci.localhost:8080.
 
 ```mermaid
 flowchart TD
     A["Base lab: ONBOARDING.md<br/>k3d + Istio + Argo CD, from your fork"] --> B
-    B["sensitive/localstack-auth-token.yaml<br/>make localstack-apply"] --> C
+    B["make floci-start"] --> C
     C["make lab-tls-trust<br/>(password prompt; CA made by the base install)"] --> D
     subgraph up["make terrapod-up"]
       D["terrapod-apply<br/>Argo CD: datastores + chart"] --> E["terrapod-wait<br/>both apps Healthy"]
@@ -40,24 +39,24 @@ flowchart TD
       F --> G["terrapod-provider-mirror<br/>sensitive/terraform-plugins"]
       G --> H["terrapod-config<br/>terraform apply in config/"]
     end
-    H --> I["CLI path<br/>demo/localstack-cli"]
-    H -.->|"optional: GitHub App +<br/>sensitive/terrapod.tfvars,<br/>re-run make terrapod-config"| J["VCS path<br/>demo/basic, demo/localstack"]
+    H --> I["CLI path<br/>demo/floci-cli"]
+    H -.->|"optional: GitHub App +<br/>sensitive/terrapod.tfvars,<br/>re-run make terrapod-config"| J["VCS path<br/>demo/floci"]
 ```
 
 ### Try it: CLI-driven
 
 Terraform runs from your terminal; the plan and apply execute on a runner Job in the cluster
-(workspace `localstack-cli`, agent mode), which gets the LocalStack endpoint from the `localstack`
+(workspace `floci-cli`, agent mode), which gets the Floci endpoint from the `floci`
 variable set.
 
 ```sh
-cd infra/terrapod/demo/localstack-cli
+cd infra/terrapod/demo/floci-cli
 export TF_CLI_CONFIG_FILE="$(git rev-parse --show-toplevel)/sensitive/terraform-plugins/terraform.rc"
 terraform init
 terraform plan                 # streams from the runner; also visible in the UI
 terraform apply                # confirm in the terminal (or in the UI)
 
-aws --profile localstack sqs list-queues     # profile: see "LocalStack" below
+aws --profile floci sqs list-queues     # profile: see "Floci" below
 terraform destroy
 ```
 
@@ -66,7 +65,7 @@ What you'll see:
 - **`Saved the plan to: /workspace/src/tfplan`** is a path inside the runner pod, so ignore the "run terraform apply" hint after it.
 - **The timestamped `[info]` lines** (`plan completed`, `plan-artifacts tar built`) come from Terrapod's runner wrapper, not Terraform. The plan text may appear twice around them.
 - **`kubectl -n terrapod get jobs,pods -w`** in another terminal shows separate `tprun-…-plan` and `tprun-…-apply` Jobs.
-- **The queue URL looks like `http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/terrapod-cli-demo`.** That's LocalStack's URL format; account `000000000000` is what the `test` keys map to.
+- **The queue URL looks like `http://floci.localhost:8080/000000000000/terrapod-floci-cli-demo`.** Floci builds it from `FLOCI_BASE_URL` (`infra/floci/deployment.yaml`); account `000000000000` is what the `test` keys map to.
 
 `TF_CLI_CONFIG_FILE` is the CLI config `make terrapod-up` writes: it holds the lab token, so
 there's no `terraform login`. If your `terraform` isn't 1.17.3, set `terraform_version` in
@@ -78,44 +77,30 @@ sequenceDiagram
     participant CLI as terraform CLI (your Mac)
     participant TP as Terrapod API
     participant Job as runner Job (lab-pool)
-    participant LS as LocalStack
+    participant FL as Floci
     You->>CLI: terraform plan
-    CLI->>TP: upload config, queue run (workspace localstack-cli)
+    CLI->>TP: upload config, queue run (workspace floci-cli)
     TP->>Job: listener starts a Job with the variable set's AWS_* env
-    Job->>LS: provider calls (STS, SQS, SSM)
+    Job->>FL: provider calls (STS, SQS, SSM)
     Job-->>TP: plan + logs
     TP-->>CLI: streamed output
     You->>CLI: terraform apply, yes
     TP->>Job: apply Job
-    Job->>LS: create queue + parameter
+    Job->>FL: create queue + parameter
     Job-->>TP: new state version
 ```
-
-### Floci instead of LocalStack
-
-The same demos exist for Floci, wired up the same way: workspaces labelled `target = floci` get the
-`floci` variable set (`config/floci.tf`).
-
-| | LocalStack | Floci |
-|---|---|---|
-| CLI-driven | `demo/localstack-cli` | `demo/floci-cli` |
-| VCS-driven | `demo/localstack` (`localstack-vcs`) | `demo/floci` (`floci-vcs`) |
-| License token | Required | None |
-| Lambda | Runs as pods in the cluster | Doesn't work here (needs Docker) |
-
-Floci keeps everything in memory. After its pod restarts, the next plan wants to create everything
-again, because Terrapod's state still lists resources that Floci has forgotten.
 
 ### Try it: VCS-driven (optional)
 
 Terrapod polls **your fork** every 15s (the lab has no webhooks; GitHub can't reach it) and runs
 `merge_then_apply`: a PR gets a speculative plan, a PR comment and commit statuses; a merge to
-`main` gets a real plan that you confirm in the UI. Two workspaces, each watching only its own directory:
+`main` gets a real plan. Creates and updates then apply by themselves; anything that destroys waits for
+you in the UI (`auto_apply_mode` in `config/workspaces.tf`; set `never` to confirm every run). The
+workspace watches only its own directory:
 
 | Workspace | Directory | What it does |
 |---|---|---|
-| `basic-demo` | `infra/terrapod/demo/basic` | `terraform_data` only: no cloud, no credentials |
-| `localstack-vcs` | `infra/terrapod/demo/localstack` | SQS queue + SSM parameter in LocalStack |
+| `floci-vcs` | `infra/terrapod/demo/floci` | SQS queue + SSM parameter in Floci |
 
 Setup, once:
 1. Create a GitHub App at https://github.com/settings/apps/new:
@@ -126,21 +111,24 @@ Setup, once:
 2. Generate a private key and save it as `sensitive/github-app.pem` (`chmod 600`).
 3. Install the App on **your labCluster fork only**. The installation ID is the number at the end of `github.com/settings/installations/<id>`.
 4. Copy `config/terraform.tfvars.example` to `sensitive/terrapod.tfvars` and fill in the `github` block.
-5. Run `make terrapod-config`. The plan adds the VCS connection and the two workspaces.
+5. Run `make terrapod-config`. The plan adds the VCS connection and the workspace.
 6. Check what GitHub thinks the App can see: `infra/terrapod/scripts/github_app_check.sh <installation-id>`.
 
 Then, from your fork's root:
 
 ```sh
 git switch -c try-terrapod-pr
-sed -i '' 's/hello from a VCS-driven run/hello from my first PR/' infra/terrapod/demo/localstack/main.tf
-git commit -am "localstack-vcs: change greeting" && git push -u origin try-terrapod-pr
+sed -i '' 's/hello from a VCS-driven run/hello from my first PR/' infra/terrapod/demo/floci/main.tf
+git commit -am "floci-vcs: change greeting" && git push -u origin try-terrapod-pr
 gh pr create --fill            # or open it in the GitHub UI
 ```
 
 Open the PR **into your fork's `main`**. PRs into the upstream repo are fork PRs, which Terrapod
-doesn't plan. Leave `localstack-vcs`'s first run (from when the workspace was created)
-unconfirmed, so you can watch the merge replace it.
+doesn't plan.
+
+The workspace also enforces the security scan and the required-tags policy (`config/policies.tf`). A
+run that fails either one stops and waits for a decision: fix the code and push, or override it in
+the UI. To see it, remove `sqs_managed_sse_enabled` from the demo's queue.
 
 ```mermaid
 sequenceDiagram
@@ -148,18 +136,17 @@ sequenceDiagram
     participant GH as GitHub (your fork)
     participant TP as Terrapod
     participant Job as runner Job
-    participant LS as LocalStack
-    Dev->>GH: open PR touching demo/localstack
+    participant FL as Floci
+    Dev->>GH: open PR touching demo/floci
     TP->>GH: poll (every 15s)
-    TP->>Job: speculative plan (localstack-vcs)
-    Job->>LS: read only
+    TP->>Job: speculative plan (floci-vcs)
+    Job->>FL: read only
     TP->>GH: PR comment + statuses terrapod/plan, terrapod/policy
     Dev->>GH: merge to main
     TP->>GH: poll
-    TP->>Job: plan on main, run waits in "planned"
-    Dev->>TP: Confirm & apply (UI)
-    TP->>Job: apply
-    Job->>LS: update parameter
+    TP->>Job: plan on main
+    TP->>Job: apply (nothing destroyed, checks passed)
+    Job->>FL: update parameter
     TP->>GH: status "Apply complete"
 ```
 
@@ -172,16 +159,15 @@ The workspace's run list afterwards (first run at the bottom):
 
 | Run | Status | What happened |
 |---|---|---|
-| merge to `main` | **Applied** (plan + apply) | The real plan, which you confirmed. The only run that changed anything. |
+| merge to `main` | **Applied** (plan + apply) | The real plan, applied automatically because it only created or updated. |
 | your PR | **Planned** (plan only) | The speculative plan. "Planned" is final: plan-only runs never apply and are never superseded. |
-| workspace creation | **Discarded** (plan + apply) | The first plan of `main`, never confirmed. Superseded by the merge's run, so the outdated plan can never be applied. |
+| workspace creation | **Applied** (plan + apply) | The first plan of `main`, which created the resources. |
 
-All three say `vcs-poller`: polling found them, no webhooks involved. `basic-demo` doesn't react
-at all, because the PR didn't touch its directory.
+All three say `vcs-poller`: polling found them, no webhooks involved.
 
 Things that surprise people:
 - **A plan compares the code with the workspace's *current state*, not with a pending run.** If the first run was never confirmed, the state is empty, so the PR plans `+2` (create both), not "1 to change".
-- **`Cost Δ` uses AWS's public prices** with default usage assumptions, so LocalStack resources get a real-looking estimate even though nothing is billed.
+- **`Cost Δ` uses AWS's public prices** with default usage assumptions, so Floci resources get a real-looking estimate even though nothing is billed.
 - **A plan is refused if state changed after it was made** (another apply, a `state push`).
 - Engineers with `engineer-readonly` see everything except `terrapod-config`, and can't start or confirm runs.
 
@@ -203,24 +189,24 @@ flowchart LR
         lis["listener (lab-pool)"] -->|"outbound SSE"| api
         lis --> job["runner Job"]
       end
-      subgraph lsns["ns localstack"]
-        ls["localstack :4566"]
+      subgraph flns["ns floci"]
+        fl["floci :4566"]
       end
       argo["Argo CD"] -.->|syncs| tpns
-      argo -.->|syncs| lsns
+      argo -.->|syncs| flns
     end
     gh["GitHub: your fork<br/>(GitHub App)"]
     ui --> gw
     cli --> gw
     gw --> web
-    gw --> ls
-    job -->|"AWS_ENDPOINT_URL<br/>(variable set)"| ls
+    gw --> fl
+    job -->|"AWS_ENDPOINT_URL<br/>(variable set)"| fl
     api -->|"polls (outbound)"| gh
 ```
 
 - **Install (GitOps):** `terrapod.yaml` holds two Argo CD Applications, `terrapod-datastores` and `terrapod` (the OCI chart `oci://ghcr.io/mattrobinsonsre/terrapod` + `values.yaml` + `route/`).
 - **Contents (Terraform):** `config/` manages what lives *inside* Terrapod, with state in Terrapod itself (workspace `terrapod-config`).
-- **Credentials by label:** the `localstack` variable set reaches every workspace labelled `target = localstack`. A new LocalStack workspace only needs the label. Only an admin can add a label that pulls in a set with a sensitive value.
+- **Credentials by label:** the `floci` variable set reaches every workspace labelled `target = floci`. A new Floci workspace only needs the label. Only an admin can add a label that pulls in a set with a sensitive value.
 
 ## Lab vs production
 
@@ -234,7 +220,7 @@ flowchart LR
 | Sign-in | Local `admin` + an API token | OIDC / SAML SSO, IdP groups mapped to roles |
 | GitHub | GitHub App, polling every 15s | GitHub App, webhooks + polling |
 | Runners | One pool, listener next to the API | A separate runner namespace or cluster per account / environment |
-| Cloud credentials | Variable set with LocalStack's dummy keys | IRSA / EKS Pod Identity / Azure WI on the runner ServiceAccount; optionally a read-only plan role and a write apply role |
+| Cloud credentials | Variable set with dummy keys for Floci | IRSA / EKS Pod Identity / Azure WI on the runner ServiceAccount; optionally a read-only plan role and a write apply role |
 | Encryption at rest, backups | Off | On (KMS; backup CronJob + database snapshots) |
 | NetworkPolicies | Off | On |
 
@@ -244,21 +230,21 @@ flowchart LR
 |---|---|
 | `terrapod.yaml`, `values.yaml`, `datastores/`, `route/` | The deployment (Argo CD) |
 | `config/` | Terraform for Terrapod's contents. **The source of truth.** |
-| `demo/` | `basic/` and `localstack/` (VCS-driven), `localstack-cli/` (CLI-driven) |
+| `demo/` | `floci/` (VCS-driven), `floci-cli/` (CLI-driven) |
 | `scripts/` | stdlib API helpers for poking and verification (reference only; [scripts/README.md](scripts/README.md)) |
 
 What `config/` manages, and what it doesn't:
 
 | Managed in HCL | Not managed (why) |
 |---|---|
-| `localstack-cli` workspace | `lab-pool`: the chart's bootstrap creates it with its join token; `config/` reads it |
-| variable set `localstack`, its 4 env vars, its label rule | `admin` user: bootstrap |
+| `floci-cli` workspace | `lab-pool`: the chart's bootstrap creates it with its join token; `config/` reads it |
+| variable set `floci`, its 4 env vars, its label rule | `admin` user: bootstrap |
 | role `engineer-readonly` | `terrapod-config`: created by `terraform init` (cloud block) |
-| *with `github` set:* VCS connection, `basic-demo`, `localstack-vcs` | The GitHub App itself (GitHub UI) |
+| *with `github` set:* VCS connection, `floci-vcs` | The GitHub App itself (GitHub UI) |
 
 Per-person values live in `sensitive/terrapod.tfvars` (template: `config/terraform.tfvars.example`).
 The repo URL is your fork, from the `origin` remote. Everything secret is in the gitignored
-`sensitive/`: `github-app.pem`, `localstack-auth-token.yaml`, `terrapod-token`, `terrapod.tfvars`,
+`sensitive/`: `github-app.pem`, `terrapod-token`, `terrapod.tfvars`,
 `tls/`, `terraform-plugins/`.
 
 ### Rebuilding from scratch
@@ -282,18 +268,18 @@ A wiped lab loses `terrapod-config`'s state along with everything it describes, 
 - **Why the datastores are separate:** the chart's eval Postgres/Redis are Helm `pre-install` hooks without a delete policy. Argo CD would delete and recreate them, PVC included, on every sync, and regenerate the random DB password every render.
 - **Credentials here are fixed and committed** (admin password, join token, Postgres password). Lab only. The GitHub App key is stored unencrypted in the lab Postgres (encryption at rest is off). Runners never get a GitHub credential; the API fetches the code and hands it to them.
 
-## LocalStack
+## Floci
 
-LocalStack runs in `ns localstack` (`infra/localstack/`). Runners reach it at
-`http://localstack.localstack.svc.cluster.local:4566`; your Mac reaches it at
-`http://localstack.localhost:8080`. Neither namespace has a NetworkPolicy. If you turn on the
+Floci runs in `ns floci` (`infra/floci/`). Runners reach it at
+`http://floci.floci.svc.cluster.local:4566`; your Mac reaches it at
+`http://floci.localhost:8080`. Neither namespace has a NetworkPolicy. If you turn on the
 chart's `networkPolicies`, allow runner egress to port 4566.
 
-The `localstack` variable set (`config/localstack.tf`), on every workspace labelled `target = localstack`:
+The `floci` variable set (`config/floci.tf`), on every workspace labelled `target = floci`:
 
 | Key | Value |
 |---|---|
-| `AWS_ENDPOINT_URL` | `http://localstack.localstack.svc.cluster.local:4566` |
+| `AWS_ENDPOINT_URL` | `http://floci.floci.svc.cluster.local:4566` |
 | `AWS_REGION` | `us-east-1` |
 | `AWS_ACCESS_KEY_ID` | `test` |
 | `AWS_SECRET_ACCESS_KEY` | `test` (sensitive, so it can't be read back) |
@@ -302,17 +288,20 @@ In the UI: **Admin → Variable Sets** (`/admin/variable-sets`), admins only.
 
 An AWS CLI profile for checking from your Mac. In `~/.aws/config`:
 ```ini
-[profile localstack]
+[profile floci]
 region = us-east-1
-endpoint_url = http://localstack.localhost:8080
+endpoint_url = http://floci.localhost:8080
 ```
-And in `~/.aws/credentials`, a `[localstack]` section with `aws_access_key_id = test` and
+And in `~/.aws/credentials`, a `[floci]` section with `aws_access_key_id = test` and
 `aws_secret_access_key = test`.
 
 Notes:
+- **Everything is in memory.** After Floci's pod restarts, the next plan wants to create everything again.
+- **Lambda, RDS and ECS don't work here:** Floci needs Docker for them.
+- **If your shell sets `AWS_USE_FIPS_ENDPOINT=true`,** Terraform run directly on your Mac against Floci fails; set it to `false`. Runs in Terrapod aren't affected.
 - The first plan in a workspace takes about a minute longer while Terrapod's provider cache fetches `hashicorp/aws`. Later runs use the cache.
-- With `test`/`test`, the provider's STS credential check only passes when the endpoint really is LocalStack, so a successful plan already proves the routing.
-- S3 isn't in the demos yet: at this endpoint LocalStack needs path-style addressing. Untested whether an env var is enough or the code needs `s3_use_path_style = true`.
+- With `test`/`test`, the provider's STS credential check only passes when the endpoint really is Floci, so a successful plan already proves the routing.
+- S3 isn't in the demos yet: at this endpoint S3 needs path-style addressing. Untested whether an env var is enough or the code needs `s3_use_path_style = true`.
 
 ## Terrapod primer
 
@@ -408,7 +397,7 @@ Lab role (`config/rbac.tf`): `engineer-readonly` = `workspace-permission: read` 
 curl -s https://terrapod.localhost:8443/.well-known/terraform.json   # what terraform discovers
 kubectl -n terrapod get pods,jobs                                     # API, web, listener, runner Jobs
 kubectl -n argocd get applications terrapod terrapod-datastores
-python3 infra/terrapod/scripts/watch_runs.py localstack-cli           # follow a workspace's runs
+python3 infra/terrapod/scripts/watch_runs.py floci-cli                # follow a workspace's runs
 python3 infra/terrapod/scripts/rbac_check.py                          # what engineer-readonly allows
 ```
 

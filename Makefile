@@ -610,22 +610,10 @@ csi-driver:
 csi-driver-aws:
 	kubectl apply -f ./infra/csi-driver/aws-addon.yaml
 
-LOCALSTACK_TOKEN_FILE ?= sensitive/localstack-auth-token.yaml
-
 # Committed Applications point at the upstream repo; apply them pointed at YOUR fork instead
 # (GIT_REPO_URL, from the origin remote; see onboarding.mk). Upstream itself is unaffected.
 UPSTREAM_REPO_URL := https://github.com/smarman85/labCluster
 TO_FORK = sed 's|$(UPSTREAM_REPO_URL)|$(GIT_REPO_URL)|g'
-
-# The token Secret goes in first (from the gitignored sensitive/ dir), then the Application.
-localstack-apply: check-context
-	@[ -f $(LOCALSTACK_TOKEN_FILE) ] || { echo "ERROR: $(LOCALSTACK_TOKEN_FILE) not found; copy infra/localstack/auth-token-secret.example.yaml there and add your token"; exit 1; }
-	kubectl create namespace localstack --dry-run=client -o yaml | kubectl apply -f -
-	kubectl apply -f $(LOCALSTACK_TOKEN_FILE)
-	$(TO_FORK) ./infra/localstack/localstack.yaml | kubectl apply -f -
-
-localstack-portforward:
-	kubectl -n localstack port-forward svc/localstack 4566:4566 &
 
 floci-start:
 	kubectl -n argocd apply -f ./clusters/lab/argocd/floci.yaml

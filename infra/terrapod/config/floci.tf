@@ -1,6 +1,8 @@
-# Points the AWS provider at the in-cluster Floci (infra/floci, `make floci-start`). Works like
-# localstack.tf: every workspace labelled target=floci gets it. Floci needs no license token, and
-# keeps everything in memory, so a pod restart wipes what the workspaces created.
+# Points the AWS provider at the in-cluster Floci (infra/floci, `make floci-start`). Reaches every
+# workspace labelled target=floci (assignment rule, re-evaluated on every run), so a new Floci
+# workspace only needs the label. Because the set holds a sensitive value, only a platform admin can
+# add a label that pulls it in. Floci keeps everything in memory: a pod restart wipes what the
+# workspaces created.
 resource "terrapod_variable_set" "floci" {
   name        = "floci"
   description = "Point the AWS provider at the in-cluster Floci"

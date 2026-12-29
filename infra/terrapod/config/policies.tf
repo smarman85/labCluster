@@ -1,7 +1,7 @@
 resource "terrapod_policy_set" "standards" {
   name              = "standards"
   enforcement_level = "mandatory"
-  allow_names       = ["localstack-vcs", "floci-vcs"]
+  allow_names       = ["floci-vcs"]
   vcs_connection_id = "" # provider 2.0.1 bug: must be "" for inline sets, not unset
 }
 
