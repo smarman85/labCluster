@@ -4,7 +4,7 @@ VERSION := $(shell awk '/^  version:/{print $$2; exit}' zarf.yaml)
 PACKAGE := build/zarf-package-podinfo-demo-$(ARCH)-$(VERSION).tar.zst
 KUBECTL := kubectl --context $(KUBE_CONTEXT)
 
-.PHONY: help lint images package deploy verify open remove init
+.PHONY: help lint images package deploy verify open remove init destroy
 help:    ## List targets
 	@grep -E '^[a-z]+: .*##' $(MAKEFILE_LIST) | sed 's/:.*##/\t/'
 lint:    ## Validate zarf.yaml
@@ -24,7 +24,13 @@ verify:  ## Check rollout and that images come from the Zarf registry
 	echo "OK: all images come from the Zarf registry"
 open:    ## Port-forward podinfo to http://localhost:9898
 	$(KUBECTL) -n zarf-demo port-forward svc/podinfo 9898:9898
-remove:  ## Remove the demo from the lab
+remove:  ## Remove the demo from the lab (leaves Zarf installed)
 	scripts/lab-zarf package remove podinfo-demo --confirm
-init:    ## Install Zarf on a NEW cluster (the lab already has it)
+init:    ## Install Zarf in the lab
 	scripts/lab-zarf init --components=git-server --confirm
+destroy: ## Remove Zarf itself from the lab, with its registry and Gitea data
+	@read -p "Permanently delete Zarf, its registry and its Gitea from $(KUBE_CONTEXT)? [y/N] " confirm && [ "$$confirm" = "y" ]
+	scripts/lab-zarf destroy --confirm
+	$(KUBECTL) delete namespace zarf-demo zarf-oops --ignore-not-found
+	@if $(KUBECTL) get mutatingwebhookconfiguration zarf >/dev/null 2>&1; then echo "FAIL: Zarf's webhook is still installed"; exit 1; fi; \
+	echo "OK: Zarf is gone. make init brings it back, empty."

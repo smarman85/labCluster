@@ -6,12 +6,15 @@ data "terrapod_agent_pool" "lab" {
 locals {
   # Workspaces labelled target=localstack pick up the "localstack" variable set (localstack.tf).
   localstack = { target = "localstack" }
+  # The same for Floci (floci.tf).
+  floci = { target = "floci" }
 
   # VCS-driven workspaces: each watches its own directory of your fork, so a commit to one demo
   # never queues a run on another.
   vcs_workspaces = local.github_enabled ? {
     "basic-demo"     = { dir = "infra/terrapod/demo/basic", labels = {} }
     "localstack-vcs" = { dir = "infra/terrapod/demo/localstack", labels = local.localstack }
+    "floci-vcs"      = { dir = "infra/terrapod/demo/floci", labels = local.floci }
   } : {}
 }
 
@@ -24,6 +27,17 @@ resource "terrapod_workspace" "localstack_cli" {
   auto_apply_mode   = "never"
   agent_pool_id     = data.terrapod_agent_pool.lab.id
   labels            = local.localstack
+}
+
+# CLI-driven: `terraform plan` from infra/terrapod/demo/floci-cli; runs on lab-pool.
+resource "terrapod_workspace" "floci_cli" {
+  name              = "floci-cli"
+  execution_mode    = "agent"
+  execution_backend = "terraform"
+  engine_version    = var.terraform_version
+  auto_apply_mode   = "never"
+  agent_pool_id     = data.terrapod_agent_pool.lab.id
+  labels            = local.floci
 }
 
 resource "terrapod_workspace" "vcs" {

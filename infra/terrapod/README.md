@@ -20,6 +20,7 @@ You need the base lab from [ONBOARDING.md](../../ONBOARDING.md) (k3d + Istio + A
 | Step | Command | Notes |
 |---|---|---|
 | 1. LocalStack | copy `infra/localstack/auth-token-secret.example.yaml` to `sensitive/localstack-auth-token.yaml`, add your token, then `make localstack-apply` | The LocalStack image needs an auth token (from your account at app.localstack.cloud; check which plan your team uses). |
+| 1b. Floci (alternative) | `make floci-start` | Another AWS emulator. No token needed, so you can use it instead of LocalStack, or run both. See [Floci instead of LocalStack](#floci-instead-of-localstack). |
 | 2. TLS | `make lab-tls-trust` | The base install already created a lab CA and the gateway's HTTPS certificate (`make lab-tls`, in `sensitive/tls/`). The `terraform` CLI requires HTTPS and on macOS only trusts the keychain, so trusting the CA asks for your password. A new CA (e.g. `sensitive/tls/` deleted) needs trusting again. |
 | 3. Terrapod | `make terrapod-up` | Installs Terrapod via Argo CD (from your fork), waits for it, creates a lab API token, and applies `config/` (review the plan, type `yes`). |
 | 4. CLI path | [Try it: CLI-driven](#try-it-cli-driven) | No GitHub needed. |
@@ -89,6 +90,21 @@ sequenceDiagram
     Job->>LS: create queue + parameter
     Job-->>TP: new state version
 ```
+
+### Floci instead of LocalStack
+
+The same demos exist for Floci, wired up the same way: workspaces labelled `target = floci` get the
+`floci` variable set (`config/floci.tf`).
+
+| | LocalStack | Floci |
+|---|---|---|
+| CLI-driven | `demo/localstack-cli` | `demo/floci-cli` |
+| VCS-driven | `demo/localstack` (`localstack-vcs`) | `demo/floci` (`floci-vcs`) |
+| License token | Required | None |
+| Lambda | Runs as pods in the cluster | Doesn't work here (needs Docker) |
+
+Floci keeps everything in memory. After its pod restarts, the next plan wants to create everything
+again, because Terrapod's state still lists resources that Floci has forgotten.
 
 ### Try it: VCS-driven (optional)
 

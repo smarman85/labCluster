@@ -22,3 +22,6 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        zarf.dev/agent: ignore   # otherwise Zarf's webhook rewrites the image to its own registry

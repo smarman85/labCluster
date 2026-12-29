@@ -649,6 +649,7 @@ TERRAPOD_BOOTSTRAP_JOIN_TOKEN := lab-join-token-not-for-real-use
 
 terrapod-apply: check-context
 	kubectl create namespace terrapod --dry-run=client -o yaml | kubectl apply -f -
+	kubectl label namespace terrapod zarf.dev/agent=ignore --overwrite
 	@kubectl -n terrapod get secret $(TERRAPOD_JOIN_SECRET) >/dev/null 2>&1 || \
 	  kubectl -n terrapod create secret generic $(TERRAPOD_JOIN_SECRET) --from-literal=join_token=$(TERRAPOD_BOOTSTRAP_JOIN_TOKEN)
 	$(TO_FORK) ./infra/terrapod/terrapod.yaml | kubectl apply -f -

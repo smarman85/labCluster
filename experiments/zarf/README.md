@@ -21,7 +21,10 @@ Then in `experiments/zarf`:
     make open      # http://localhost:9898
 
 After a change, bump `metadata.version` in `zarf.yaml` and repeat from `make lint`.
-`make remove` removes podinfo and leaves Zarf installed.
+`make remove` removes podinfo and leaves Zarf installed. `make destroy` removes Zarf itself, including
+everything in its registry and Gitea; `make init` installs it again.
+
+For the team demo, and why we chose not to use Zarf, see `notes.md`.
 
 ## Files
 
