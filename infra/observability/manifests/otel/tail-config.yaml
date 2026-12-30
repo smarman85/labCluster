@@ -34,7 +34,7 @@ processors:
       - name: baseline
         type: probabilistic
         probabilistic:
-          sampling_percentage: 5
+          sampling_percentage: 100
   resource/cluster:
     attributes:
       - key: k8s.cluster.name

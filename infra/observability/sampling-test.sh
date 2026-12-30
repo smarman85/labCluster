@@ -14,12 +14,15 @@ config=$(k get statefulset otel-tail -n observability -o jsonpath='{.spec.templa
 percent=$(k get configmap "$config" -n observability -o jsonpath='{.data.config\.yaml}' | awk '/sampling_percentage:/ {print $2}')
 echo "==> Healthy traces kept, according to the live config: $percent%"
 
+# The 2-second gaps are for the cluster's clock, which stamps the traces and can differ from this one.
 start=$(date +%s)
+sleep 2
 echo "==> Sending 1,000 requests"
 send 970 /version
 send 20 /delay/2
 send 10 /status/500
-end=$(($(date +%s) + 1))
+sleep 2
+end=$(date +%s)
 
 echo "==> Waiting 100 seconds: metrics are collected once a minute, and traces are held for 10 seconds"
 sleep 100
