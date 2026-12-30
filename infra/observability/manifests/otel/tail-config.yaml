@@ -17,7 +17,8 @@ processors:
     check_interval: 1s
     limit_mib: 400
     spike_limit_mib: 100
-  # Decides per whole trace. The lab keeps everything; lower `baseline` to see sampling work.
+  # Decides per whole trace. Keeps errors, slow traces and 5% of the
+  # rest, like work; set `baseline` to 100 to keep everything.
   tail_sampling:
     decision_wait: 10s
     num_traces: 5000
@@ -33,7 +34,7 @@ processors:
       - name: baseline
         type: probabilistic
         probabilistic:
-          sampling_percentage: 100
+          sampling_percentage: 5
   resource/cluster:
     attributes:
       - key: k8s.cluster.name

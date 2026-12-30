@@ -1085,6 +1085,14 @@ observability-istio: check-context
 observability-outage-test: check-context
 	./infra/observability/outage-test.sh
 
+# Same, but also restarts an agent mid-outage and starts a new pod while it's gone.
+observability-agent-restart-test: check-context
+	./infra/observability/outage-test.sh --restart-agent
+
+# Compares the error rate from metrics with the one from sampled traces. Takes about 2 minutes.
+observability-sampling-test: check-context
+	./infra/observability/sampling-test.sh
+
 observability-password: check-context
 	@kubectl get secret observability-passwords -n observability -o jsonpath='{.data.grafana-admin}' | base64 -d; echo
 
