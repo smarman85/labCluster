@@ -85,6 +85,8 @@ spec:
               mountPath: /etc/grafana/provisioning/datasources
             - name: dashboards
               mountPath: /etc/grafana/provisioning/dashboards
+            - name: alerts
+              mountPath: /etc/grafana/provisioning/alerting
             - name: data
               mountPath: /var/lib/grafana
       volumes:
@@ -94,6 +96,9 @@ spec:
         - name: dashboards
           configMap:
             name: grafana-dashboards
+        - name: alerts
+          configMap:
+            name: grafana-alerts
         - name: data
           emptyDir: {}
 ---

@@ -43,6 +43,11 @@ SELECT ResourceAttributes['k8s.namespace.name'] AS ns, count() AS lines
 FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 HOUR GROUP BY ns ORDER BY lines DESC
 ```
 
+## Alerts
+
+`manifests/grafana/alerts.yaml`, shown in Grafana under **Alerting → Alert rules**. They only show there:
+nothing sends notifications yet.
+
 ## Send traces from an app
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to `http://otel-agent.observability:4317` (gRPC) or `:4318` (HTTP).

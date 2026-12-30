@@ -1,0 +1,41 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pipeline
+    folder: Lab
+    interval: 1m
+    rules:
+      # Every agent reports container metrics once a minute, however quiet the lab is, so silence means
+      # something between that node and ClickHouse is broken. One alert per node.
+      - uid: data-stopped
+        title: Data has stopped arriving
+        condition: too_old
+        for: 0s   # the age already includes the wait
+        # No answer is also a problem: ClickHouse is down, or no node has reported for 6 hours.
+        noDataState: Alerting
+        execErrState: Alerting
+        annotations:
+          summary: 'Nothing from node {{ $labels.node }} for over 5 minutes, or ClickHouse is not answering'
+        data:
+          - refId: age
+            relativeTimeRange: {from: 21600, to: 0}
+            datasourceUid: clickhouse
+            model:
+              refId: age
+              editorType: sql
+              queryType: table
+              format: 1
+              # A node that's gone for good stops alerting after 6 hours, when it leaves this window.
+              rawSql: |
+                SELECT Attributes['node'] AS node, dateDiff('second', max(TimeUnix), now()) AS age
+                FROM otel.otel_metrics_gauge
+                WHERE MetricName = 'container_memory_working_set_bytes' AND TimeUnix > now() - INTERVAL 6 HOUR
+                GROUP BY node
+          - refId: too_old
+            datasourceUid: __expr__
+            model:
+              refId: too_old
+              type: threshold
+              expression: age
+              conditions:
+                - evaluator: {type: gt, params: [300]}
