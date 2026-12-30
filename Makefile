@@ -1081,6 +1081,10 @@ observability-istio: check-context
 	helm upgrade istiod istio/istiod -n istio-system --version $(ISTIO_VERSION) --reuse-values \
 	  -f ./infra/observability/istio-values.yaml --wait
 
+# Stops otel-tail for 7 minutes and checks that no logs were lost. Takes about 10 minutes.
+observability-outage-test: check-context
+	./infra/observability/outage-test.sh
+
 observability-password: check-context
 	@kubectl get secret observability-passwords -n observability -o jsonpath='{.data.grafana-admin}' | base64 -d; echo
 

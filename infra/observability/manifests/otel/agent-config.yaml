@@ -131,11 +131,21 @@ exporters:
     endpoint: otel-tail.observability.svc.cluster.local:4317
     tls:
       insecure: true
+    # Wait on the node's disk until otel-tail confirms, so an outage there loses nothing. The size cap
+    # (for each of logs, metrics and traces) keeps a long outage from filling the disk.
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      sizer: bytes
+      queue_size: 134217728
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
 
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
-  # Read positions of the log files, so a restart doesn't resend them.
+  # Read positions of the log files, so a restart doesn't resend them, and the send queues.
   file_storage:
     directory: /var/lib/otelcol
 
